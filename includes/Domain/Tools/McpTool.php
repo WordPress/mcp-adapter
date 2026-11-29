@@ -335,8 +335,13 @@ final class McpTool implements McpComponentInterface {
 	 * @return string|null 'optional', 'required', or null when the call runs inline.
 	 */
 	public function get_task_support( array $arguments = array() ): ?string {
+		// A direct tool may ask the client for input, which a stored call cannot carry.
+		if ( ! $this->is_ability_backed() ) {
+			return null;
+		}
+
 		/**
-		 * Filters how a tool call may run as a background task.
+		 * Filters how a call to an ability-backed tool may run as a background task.
 		 *
 		 * A tool that executes other abilities can use this to follow the
 		 * ability a call targets. The call runs again from stored arguments in

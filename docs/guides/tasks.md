@@ -93,7 +93,7 @@ Each `tasks/*` request must declare the extension in its client capabilities, or
 | `mcp_adapter_task_ttl` | Seconds a task is kept, counted from creation. Default `HOUR_IN_SECONDS`, minimum one minute. Receives the tool and server. |
 | `mcp_adapter_task_poll_interval` | Milliseconds a client is asked to wait between polls. Default `2000`. Receives the stored task. |
 | `mcp_adapter_task_store` | The `McpTaskStoreInterface` that holds tasks. The default stores each task as a non-autoloaded option. |
-| `mcp_adapter_tool_task_support` | Task support for one tool call. Receives the value, the call's arguments and the tool. A tool that executes other abilities can use it to follow the ability a call targets. |
+| `mcp_adapter_tool_task_support` | Task support for one call to an ability-backed tool. Tools registered without an ability always run inline. Receives the value, the call's arguments and the tool. A tool that executes other abilities can use it to follow the ability a call targets. |
 
 ```php
 // Keep the result of a slow export for a day.

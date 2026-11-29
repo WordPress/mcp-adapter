@@ -545,6 +545,32 @@ final class TasksExtensionTest extends TestCase {
 		$this->assertNull( $gateway->get_task_support( array( 'ability_name' => 'mcp-adapter/discover-abilities' ) ) );
 	}
 
+	/** A tool without an ability may ask the client for input, so it never becomes a task. */
+	public function test_direct_tool_always_runs_inline(): void {
+		$tool = McpTool::fromArray(
+			array(
+				'name'    => 'direct-tool',
+				'handler' => '__return_empty_array',
+			)
+		);
+		$this->assertInstanceOf( McpTool::class, $tool );
+
+		add_filter( 'mcp_adapter_tool_task_support', array( $this, 'require_task' ) );
+		$direct  = $tool->get_task_support();
+		$ability = $this->server->get_mcp_tool( 'test-task-optional' );
+		$this->assertInstanceOf( McpTool::class, $ability );
+		$filtered = $ability->get_task_support();
+		remove_filter( 'mcp_adapter_tool_task_support', array( $this, 'require_task' ) );
+
+		$this->assertNull( $direct );
+		$this->assertSame( 'required', $filtered );
+	}
+
+	/** Filter callback that asks for every call to run as a task. */
+	public function require_task(): string {
+		return 'required';
+	}
+
 	/** An unknown `meta.mcp.task` value keeps the ability from becoming a tool. */
 	public function test_invalid_task_support_is_rejected(): void {
 		$this->register_ability_in_hook(
