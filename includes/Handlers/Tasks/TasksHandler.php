@@ -62,6 +62,12 @@ class TasksHandler {
 		$result = McpTaskManager::to_wire( $task );
 
 		if ( McpTaskManager::STATUS_QUEUED === $task['status'] ) {
+			// Concurrent writes to the cron option can drop the run event, or a failed claim can use it up.
+			// The claim is atomic, so a second event cannot run the task twice.
+			if ( false === wp_next_scheduled( McpTaskManager::RUN_HOOK, array( $task['id'] ) ) ) {
+				wp_schedule_single_event( time(), McpTaskManager::RUN_HOOK, array( $task['id'] ) );
+			}
+
 			// Polling drives cron on a site with no other traffic.
 			McpTaskManager::spawn_cron();
 
