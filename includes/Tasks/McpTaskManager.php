@@ -214,13 +214,26 @@ final class McpTaskManager {
 		if ( $task['server_id'] !== $server_id || get_current_user_id() !== $task['user_id'] ) {
 			return null;
 		}
-		if ( self::now() >= $task['created_at'] + $task['ttl'] * 1000 ) {
+		if ( self::is_expired( $task ) ) {
 			self::delete( $task_id );
 
 			return null;
 		}
 
 		return $task;
+	}
+
+	/**
+	 * Whether a task has outlived its TTL.
+	 *
+	 * @since 0.8.0
+	 *
+	 * @param array<string, mixed> $task Stored task.
+	 *
+	 * @phpstan-param Task $task
+	 */
+	public static function is_expired( array $task ): bool {
+		return self::now() >= $task['created_at'] + $task['ttl'] * 1000;
 	}
 
 	/**

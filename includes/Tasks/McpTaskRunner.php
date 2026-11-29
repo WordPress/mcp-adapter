@@ -69,6 +69,13 @@ final class McpTaskRunner {
 			return;
 		}
 
+		// Late cron must not run a call whose result the client can no longer read.
+		if ( McpTaskManager::is_expired( $task ) ) {
+			McpTaskManager::delete( $task_id );
+
+			return;
+		}
+
 		// A fatal error or timeout skips the code below. Without this the task would stay `working` until its TTL.
 		self::$running[ $task_id ] = true;
 		register_shutdown_function(

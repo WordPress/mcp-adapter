@@ -357,6 +357,18 @@ final class TasksExtensionTest extends TestCase {
 		$this->assertFalse( wp_next_scheduled( McpTaskManager::RUN_HOOK, array( $task_id ) ) );
 	}
 
+	/** A run that starts after the TTL deletes the task instead of executing it. */
+	public function test_expired_task_does_not_run(): void {
+		$task_id = $this->call_tool( 'optional', array( 'value' => 1 ) )['result']['taskId'];
+		McpTaskManager::store()->transition( $task_id, array( 'queued' ), array( 'created_at' => McpTaskManager::now() - HOUR_IN_SECONDS * 1000 ) );
+
+		do_action( McpTaskManager::RUN_HOOK, $task_id );
+
+		$this->assertSame( 0, self::$executions );
+		$this->assertNull( McpTaskManager::store()->get( $task_id ) );
+		$this->assertFalse( wp_next_scheduled( McpTaskManager::DELETE_HOOK, array( $task_id ) ) );
+	}
+
 	/** The cleanup event removes the task. */
 	public function test_delete_hook_removes_the_task(): void {
 		$task_id = $this->call_tool( 'optional', array( 'value' => 1 ) )['result']['taskId'];
