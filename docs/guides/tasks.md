@@ -75,7 +75,7 @@ The setting applies whether the ability is its own tool on a custom server or is
 
 - **A task is still one PHP request.** The cron request is not bound by the gateway timeout, but PHP's `max_execution_time` still applies unless cron runs from WP-CLI. An ability that needs longer should do its work in steps and schedule its own follow-up events.
 - **A running task cannot be cancelled.** PHP cannot interrupt a callback. `tasks/cancel` is acknowledged, and the task keeps the outcome it reaches.
-- **WP-Cron must run.** The Adapter spawns cron when a task is created and again each time a client polls a task that has not started, so a site without visitors still runs it. If `DISABLE_WP_CRON` is set, the task waits for the system cron job.
+- **WP-Cron must run.** The Adapter spawns cron when a task is created and again each time a client polls a task that has not started, so a site without visitors still runs it. If `DISABLE_WP_CRON` is set, the task waits for the system cron job. A task that has not started after a minute reports the status message "Waiting for WP-Cron to start the task.", and it expires unrun if cron never fires, for example when the host blocks loopback requests.
 - **The callback runs in a cron request.** There is no REST request, and `wp_doing_cron()` is true. The current user is the user who made the call.
 - **Tasks expire.** A task and its result are deleted one hour after creation, fetched or not. After that `tasks/get` reports the task as not found.
 - **No input requests.** Abilities cannot ask the client for input, so a task is never `input_required`. `tasks/update` is acknowledged and ignored.

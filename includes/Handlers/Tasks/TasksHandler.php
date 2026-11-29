@@ -59,12 +59,17 @@ class TasksHandler {
 			return $this->task_error( $request, $request_context );
 		}
 
-		// Polling drives cron on a site with no other traffic.
-		if ( McpTaskManager::STATUS_QUEUED === $task['status'] ) {
-			McpTaskManager::spawn_cron();
-		}
-
 		$result = McpTaskManager::to_wire( $task );
+
+		if ( McpTaskManager::STATUS_QUEUED === $task['status'] ) {
+			// Polling drives cron on a site with no other traffic.
+			McpTaskManager::spawn_cron();
+
+			// Blocked loopback requests or a missing system cron job would otherwise look like slow work.
+			if ( McpTaskManager::now() - $task['created_at'] > MINUTE_IN_SECONDS * 1000 ) {
+				$result['statusMessage'] = 'Waiting for WP-Cron to start the task.';
+			}
+		}
 		if ( McpTaskManager::STATUS_COMPLETED === $task['status'] ) {
 			$result['result'] = json_decode( is_string( $task['result'] ?? null ) ? $task['result'] : '', false, 512, JSON_THROW_ON_ERROR );
 		} elseif ( McpTaskManager::STATUS_FAILED === $task['status'] ) {

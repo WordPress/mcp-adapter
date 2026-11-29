@@ -359,6 +359,18 @@ final class TasksExtensionTest extends TestCase {
 		$this->assertFalse( wp_next_scheduled( McpTaskManager::RUN_HOOK, array( $task_id ) ) );
 	}
 
+	/** A task cron has not picked up tells the client what it is waiting for. */
+	public function test_task_waiting_for_cron_says_so(): void {
+		$task_id = $this->call_tool( 'optional', array( 'value' => 1 ) )['result']['taskId'];
+		$this->assertArrayNotHasKey( 'statusMessage', $this->task_request( 'tasks/get', $task_id )['result'] );
+
+		McpTaskManager::store()->transition( $task_id, array( 'queued' ), array( 'created_at' => McpTaskManager::now() - 2 * MINUTE_IN_SECONDS * 1000 ) );
+
+		$task = $this->task_request( 'tasks/get', $task_id )['result'];
+		$this->assertSame( 'working', $task['status'] );
+		$this->assertSame( 'Waiting for WP-Cron to start the task.', $task['statusMessage'] );
+	}
+
 	/** A run that starts after the TTL deletes the task instead of executing it. */
 	public function test_expired_task_does_not_run(): void {
 		$task_id = $this->call_tool( 'optional', array( 'value' => 1 ) )['result']['taskId'];
