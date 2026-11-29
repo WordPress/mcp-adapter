@@ -371,6 +371,22 @@ final class TasksExtensionTest extends TestCase {
 		$this->assertSame( 'Waiting for WP-Cron to start the task.', $task['statusMessage'] );
 	}
 
+	/** Polling a queued task whose run event was lost schedules it again. */
+	public function test_poll_reschedules_a_lost_run_event(): void {
+		$task_id = $this->call_tool( 'optional', array( 'value' => 1 ) )['result']['taskId'];
+		wp_clear_scheduled_hook( McpTaskManager::RUN_HOOK, array( $task_id ) );
+
+		$this->task_request( 'tasks/get', $task_id );
+		$this->assertNotFalse( wp_next_scheduled( McpTaskManager::RUN_HOOK, array( $task_id ) ) );
+
+		// A finished task is not scheduled again.
+		do_action( McpTaskManager::RUN_HOOK, $task_id );
+		wp_clear_scheduled_hook( McpTaskManager::RUN_HOOK, array( $task_id ) );
+		$this->task_request( 'tasks/get', $task_id );
+		$this->assertFalse( wp_next_scheduled( McpTaskManager::RUN_HOOK, array( $task_id ) ) );
+		$this->assertSame( 1, self::$executions );
+	}
+
 	/** A run that starts after the TTL deletes the task instead of executing it. */
 	public function test_expired_task_does_not_run(): void {
 		$task_id = $this->call_tool( 'optional', array( 'value' => 1 ) )['result']['taskId'];
@@ -520,6 +536,57 @@ final class TasksExtensionTest extends TestCase {
 
 		$this->assertSame( 'failed', $task['status'] );
 		$this->assertSame( 'The task result could not be stored.', $task['statusMessage'] );
+	}
+
+	/** A failure the store rejects once is written on the second attempt. */
+	public function test_failed_outcome_is_written_again_after_a_rejected_write(): void {
+		$store  = new class() implements McpTaskStoreInterface {
+			/** @var \WP\MCP\Tasks\OptionsTaskStore */
+			private $inner;
+
+			/** @var int */
+			public $rejected = 0;
+
+			public function __construct() {
+				$this->inner = new OptionsTaskStore();
+			}
+
+			public function create( array $task ): bool {
+				return $this->inner->create( $task );
+			}
+
+			public function get( string $task_id ): ?array {
+				return $this->inner->get( $task_id );
+			}
+
+			public function transition( string $task_id, array $expected, array $changes ): ?array {
+				if ( 'failed' === ( $changes['status'] ?? null ) && 0 === $this->rejected ) {
+					++$this->rejected;
+
+					return null;
+				}
+
+				return $this->inner->transition( $task_id, $expected, $changes );
+			}
+
+			public function delete( string $task_id ): void {
+				$this->inner->delete( $task_id );
+			}
+		};
+		$filter = static function () use ( $store ) {
+			return $store;
+		};
+		add_filter( 'mcp_adapter_task_store', $filter );
+
+		$task_id = $this->call_tool( 'optional', array( 'value' => 1 ) )['result']['taskId'];
+		$store->transition( $task_id, array( 'queued' ), array( 'arguments' => '{broken' ) );
+		do_action( McpTaskManager::RUN_HOOK, $task_id );
+		$task = $this->task_request( 'tasks/get', $task_id )['result'];
+		remove_filter( 'mcp_adapter_task_store', $filter );
+
+		$this->assertSame( 1, $store->rejected );
+		$this->assertSame( 'failed', $task['status'] );
+		$this->assertSame( 'The task could not be completed.', $task['statusMessage'] );
 	}
 
 	/** A task that cannot be stored or scheduled is a protocol error, and nothing is left behind. */

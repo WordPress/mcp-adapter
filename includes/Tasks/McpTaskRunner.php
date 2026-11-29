@@ -115,9 +115,11 @@ final class McpTaskRunner {
 			wp_set_current_user( $previous_user );
 		}
 
-		// A result too large for the store must not leave the task `working`.
-		if ( ! self::finish( $task_id, $changes ) && McpTaskManager::STATUS_COMPLETED === $changes['status'] ) {
-			$changes = self::failure( 'The task result could not be stored.' );
+		// A result too large for the store, or a write that failed once, must not leave the task `working`.
+		if ( ! self::finish( $task_id, $changes ) ) {
+			if ( McpTaskManager::STATUS_COMPLETED === $changes['status'] ) {
+				$changes = self::failure( 'The task result could not be stored.' );
+			}
 			self::finish( $task_id, $changes );
 		}
 
