@@ -84,6 +84,8 @@ The setting applies whether the ability is its own tool on a custom server or is
 
 A task belongs to the user who created it, on the server and site where it was created. Any other caller gets `-32602` "Task not found", the same answer as for an ID that does not exist. Task IDs are 160 random bits.
 
+A server whose transport lets logged-out callers in has no identity to tie their tasks to. There the task ID is the only key: any logged-out caller that holds it can read or cancel the task. The Tasks specification allows an unguessable ID to be used that way. If that is not acceptable for a tool, leave `meta.mcp.task` unset on its ability or require a logged-in user on the server.
+
 Each `tasks/*` request must declare the extension in its client capabilities, or it gets `-32021`. Over HTTP the `Mcp-Name` header must carry the task ID.
 
 ## Filters

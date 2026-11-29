@@ -158,7 +158,7 @@ final class McpTaskManager {
 		$now = self::now();
 
 		$task = array(
-			// Task IDs must not be guessable. wp_generate_uuid4() is not random enough for that.
+			// Task IDs must not be guessable, and are the only key to a logged-out caller's task. wp_generate_uuid4() is not random enough for that.
 			'id'         => bin2hex( random_bytes( 20 ) ),
 			'server_id'  => $server->get_server_id(),
 			'tool'       => $tool->get_name(),
