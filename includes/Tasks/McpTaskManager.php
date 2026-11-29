@@ -181,7 +181,8 @@ final class McpTaskManager {
 
 			return $scheduled;
 		}
-		wp_schedule_single_event( time() + $ttl, self::DELETE_HOOK, array( $task['id'] ) );
+		// Rounded up, so cleanup never runs before the task expires for readers.
+		wp_schedule_single_event( (int) ceil( $now / 1000 ) + $ttl, self::DELETE_HOOK, array( $task['id'] ) );
 		self::spawn_cron();
 
 		return $task;
