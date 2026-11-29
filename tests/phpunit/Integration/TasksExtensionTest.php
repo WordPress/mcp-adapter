@@ -543,6 +543,8 @@ final class TasksExtensionTest extends TestCase {
 		$this->assertNull( ExecuteAbilityAbility::task_support( null, 'not-an-array', $gateway ) );
 		$this->assertSame( 'required', ExecuteAbilityAbility::task_support( null, array( 'ability_name' => 'test/task-required' ), $gateway ) );
 		$this->assertNull( $gateway->get_task_support( array( 'ability_name' => 'mcp-adapter/discover-abilities' ) ) );
+		// A value an earlier callback set survives a target that does not set its own.
+		$this->assertSame( 'optional', ExecuteAbilityAbility::task_support( 'optional', array( 'ability_name' => 'mcp-adapter/discover-abilities' ), $gateway ) );
 	}
 
 	/** A tool without an ability may ask the client for input, so it never becomes a task. */

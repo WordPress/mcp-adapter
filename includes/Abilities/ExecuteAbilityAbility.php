@@ -101,7 +101,7 @@ final class ExecuteAbilityAbility {
 	 * @param mixed                        $arguments Tool arguments.
 	 * @param \WP\MCP\Domain\Tools\McpTool $tool      Tool being called.
 	 *
-	 * @return mixed The target ability's `meta.mcp.task`, or the unchanged value for another tool.
+	 * @return mixed The target ability's `meta.mcp.task` when it sets one, or the unchanged value.
 	 */
 	public static function task_support( $support, $arguments, McpTool $tool ) {
 		if ( 'mcp-adapter/execute-ability' !== ( $tool->get_adapter_meta()['ability'] ?? null ) ) {
@@ -116,7 +116,7 @@ final class ExecuteAbilityAbility {
 
 		$mcp_meta = McpAbilityMeta::mcp( $ability );
 
-		return is_array( $mcp_meta ) ? ( $mcp_meta['task'] ?? null ) : null;
+		return is_array( $mcp_meta ) ? ( $mcp_meta['task'] ?? $support ) : $support;
 	}
 
 	/**
