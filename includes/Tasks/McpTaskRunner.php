@@ -30,7 +30,7 @@ final class McpTaskRunner {
 	/**
 	 * Tasks this process claimed and has not finished, keyed by task ID.
 	 *
-	 * @var array<string, true>
+	 * @var array<string, array{tool: string, server_id: string, started: float, server: \WP\MCP\Core\McpServer|null}>
 	 */
 	private static array $running = array();
 
@@ -77,21 +77,20 @@ final class McpTaskRunner {
 		}
 
 		// A fatal error or timeout skips the code below. Without this the task would stay `working` until its TTL.
-		self::$running[ $task_id ] = true;
-		register_shutdown_function(
-			static function () use ( $task_id ): void {
-				if ( ! isset( self::$running[ $task_id ] ) ) {
-					return;
-				}
-				self::finish( $task_id, self::failure( 'The task stopped before it finished.' ) );
-			}
+		$start_time                = microtime( true );
+		self::$running[ $task_id ] = array(
+			'tool'      => $task['tool'],
+			'server_id' => $task['server_id'],
+			'started'   => $start_time,
+			'server'    => null,
 		);
+		register_shutdown_function( array( self::class, 'abort' ), $task_id );
 
-		$start_time    = microtime( true );
 		$previous_user = get_current_user_id();
 		$server        = null;
 		try {
-			$server = self::server( $task['server_id'] );
+			$server                              = self::server( $task['server_id'] );
+			self::$running[ $task_id ]['server'] = $server;
 			if ( null === $server ) {
 				$changes = self::failure( 'The MCP server for this task is no longer registered.' );
 			} elseif ( 0 !== $task['user_id'] && false === get_userdata( $task['user_id'] ) ) {
@@ -126,12 +125,58 @@ final class McpTaskRunner {
 			return;
 		}
 
+		self::record( $server, $task['server_id'], $task['tool'], McpTaskManager::STATUS_COMPLETED === $changes['status'], $start_time );
+	}
+
+	/**
+	 * Fail a task whose run ended in a fatal error or timeout.
+	 *
+	 * Registered as a shutdown function. Does nothing once the run has finished.
+	 *
+	 * @internal
+	 *
+	 * @since 0.8.0
+	 *
+	 * @param string $task_id Task ID.
+	 */
+	public static function abort( string $task_id ): void {
+		$run = self::$running[ $task_id ] ?? null;
+		if ( null === $run ) {
+			return;
+		}
+
+		self::finish( $task_id, self::failure( 'The task stopped before it finished.' ) );
+
+		if ( null === $run['server'] ) {
+			return;
+		}
+
+		$run['server']->get_error_handler()->log(
+			'Task stopped before it finished',
+			array(
+				'tool'  => $run['tool'],
+				'error' => error_get_last()['message'] ?? '',
+			)
+		);
+		self::record( $run['server'], $run['server_id'], $run['tool'], false, $run['started'] );
+	}
+
+	/**
+	 * Record the `mcp.task` event for one background run.
+	 *
+	 * @param \WP\MCP\Core\McpServer $server     Server the task belongs to.
+	 * @param string                 $server_id  ID the task was stored with.
+	 * @param string                 $tool       Tool name.
+	 * @param bool                   $success    Whether the task completed.
+	 * @param float                  $start_time When the run started, from microtime().
+	 */
+	private static function record( McpServer $server, string $server_id, string $tool, bool $success, float $start_time ): void {
 		$server->get_observability_handler()->record_event(
 			'mcp.task',
 			array(
-				'status'    => McpTaskManager::STATUS_COMPLETED === $changes['status'] ? 'success' : 'error',
-				'server_id' => $task['server_id'],
-				'tool_name' => $task['tool'],
+				'status'    => $success ? 'success' : 'error',
+				'server_id' => $server_id,
+				'tool_name' => $tool,
 			),
 			( microtime( true ) - $start_time ) * 1000
 		);

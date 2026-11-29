@@ -15,8 +15,10 @@ use WP\MCP\Core\McpServer;
 use WP\MCP\Domain\Tools\McpTool;
 use WP\MCP\Tasks\Contracts\McpTaskStoreInterface;
 use WP\MCP\Tasks\McpTaskManager;
+use WP\MCP\Tasks\McpTaskRunner;
 use WP\MCP\Tasks\OptionsTaskStore;
 use WP\MCP\Tests\Fixtures\DummyErrorHandler;
+use WP\MCP\Tests\Fixtures\DummyObservabilityHandler;
 use WP\MCP\Tests\TestCase;
 use WP\MCP\Transport\Infrastructure\McpWireOrchestrator;
 use WP\McpSchema\Schemas;
@@ -423,6 +425,49 @@ final class TasksExtensionTest extends TestCase {
 		$this->assertSame( 'The task could not be completed.', $task['statusMessage'] );
 		$this->assertSame( -32603, $task['error']['code'] );
 		$this->assertContains( 'Error running task', array_column( DummyErrorHandler::$logs, 'message' ) );
+	}
+
+	/** A run that dies on a fatal error fails the task, and is logged and recorded. */
+	public function test_run_that_dies_fails_the_task(): void {
+		$task_id = $this->call_tool( 'optional', array( 'value' => 1 ) )['result']['taskId'];
+		McpTaskManager::store()->transition( $task_id, array( 'queued' ), array( 'status' => 'running' ) );
+
+		$running = new \ReflectionProperty( McpTaskRunner::class, 'running' );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$running->setAccessible( true );
+		}
+		$running->setValue(
+			null,
+			array(
+				$task_id => array(
+					'tool'      => 'test-task-optional',
+					'server_id' => 'srv',
+					'started'   => microtime( true ),
+					'server'    => $this->server,
+				),
+			)
+		);
+		DummyObservabilityHandler::reset();
+
+		McpTaskRunner::abort( $task_id );
+		// The shutdown function also fires after a run that finished.
+		McpTaskRunner::abort( $task_id );
+
+		$task = $this->task_request( 'tasks/get', $task_id )['result'];
+		$this->assertSame( 'failed', $task['status'] );
+		$this->assertSame( 'The task stopped before it finished.', $task['statusMessage'] );
+		$this->assertContains( 'Task stopped before it finished', array_column( DummyErrorHandler::$logs, 'message' ) );
+
+		$events = array_values(
+			array_filter(
+				DummyObservabilityHandler::$events,
+				static function ( array $event ): bool {
+					return 'mcp.task' === $event['event'];
+				}
+			)
+		);
+		$this->assertCount( 1, $events );
+		$this->assertSame( 'error', $events[0]['tags']['status'] );
 	}
 
 	/** A result the store rejects fails the task instead of leaving it in progress. */
