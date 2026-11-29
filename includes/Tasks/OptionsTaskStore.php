@@ -51,7 +51,7 @@ final class OptionsTaskStore implements McpTaskStoreInterface {
 
 		// get_option() could return, and then re-cache, a status another process has since replaced.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- See above.
-		$value  = $database->get_var( $database->prepare( "SELECT option_value FROM {$database->options} WHERE option_name = %s LIMIT 1", self::OPTION_PREFIX . $task_id ) );
+		$value  = $database->get_var( $database->prepare( 'SELECT option_value FROM %i WHERE option_name = %s LIMIT 1', $database->options, self::OPTION_PREFIX . $task_id ) );
 		$stored = is_string( $value ) ? maybe_unserialize( $value ) : null;
 		if ( ! is_array( $stored ) ) {
 			return null;
