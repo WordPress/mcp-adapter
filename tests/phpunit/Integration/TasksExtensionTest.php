@@ -509,6 +509,16 @@ final class TasksExtensionTest extends TestCase {
 		$this->assertSame( array( 'id' => $task_id ), $store->get( $task_id ) );
 	}
 
+	/** A status left in the options cache by another process does not hide the stored one. */
+	public function test_options_store_reads_past_a_stale_cache(): void {
+		$task_id = $this->call_tool( 'optional', array( 'value' => 1 ) )['result']['taskId'];
+		$stale   = get_option( 'mcp_adapter_task_' . $task_id );
+		do_action( McpTaskManager::RUN_HOOK, $task_id );
+		wp_cache_set( 'mcp_adapter_task_' . $task_id, $stale, 'options' );
+
+		$this->assertSame( 'completed', $this->task_request( 'tasks/get', $task_id )['result']['status'] );
+	}
+
 	/** The gateway filter leaves other tools and unknown abilities alone. */
 	public function test_execute_ability_task_support_filter_edges(): void {
 		$gateway = $this->server->get_mcp_tool( 'mcp-adapter-execute-ability' );

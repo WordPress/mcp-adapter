@@ -44,7 +44,15 @@ final class OptionsTaskStore implements McpTaskStoreInterface {
 	 * {@inheritDoc}
 	 */
 	public function get( string $task_id ): ?array {
-		$stored = get_option( self::OPTION_PREFIX . $task_id, null );
+		$database = $GLOBALS['wpdb'] ?? null;
+		if ( ! $database instanceof \wpdb ) {
+			return null;
+		}
+
+		// get_option() could return, and then re-cache, a status another process has since replaced.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- See above.
+		$value  = $database->get_var( $database->prepare( "SELECT option_value FROM {$database->options} WHERE option_name = %s LIMIT 1", self::OPTION_PREFIX . $task_id ) );
+		$stored = is_string( $value ) ? maybe_unserialize( $value ) : null;
 		if ( ! is_array( $stored ) ) {
 			return null;
 		}
@@ -66,10 +74,7 @@ final class OptionsTaskStore implements McpTaskStoreInterface {
 			return null;
 		}
 
-		$name = self::OPTION_PREFIX . $task_id;
-
-		// Another process may have written since this one cached the option.
-		wp_cache_delete( $name, 'options' );
+		$name    = self::OPTION_PREFIX . $task_id;
 		$current = $this->get( $task_id );
 		if ( null === $current || ! in_array( $current['status'] ?? null, $expected, true ) ) {
 			return null;
@@ -79,7 +84,7 @@ final class OptionsTaskStore implements McpTaskStoreInterface {
 
 		// The options API cannot write conditionally. Matching on the previous
 		// value makes this a compare-and-swap, so only one process wins.
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- See above; the cache is cleared below.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- See above; the options cache is cleared below.
 		$rows = $database->update(
 			$database->options,
 			array( 'option_value' => maybe_serialize( $updated ) ),
