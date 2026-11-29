@@ -176,13 +176,16 @@ final class McpTaskManager {
 		}
 
 		$scheduled = wp_schedule_single_event( time(), self::RUN_HOOK, array( $task['id'] ), true );
+		if ( true === $scheduled ) {
+			// Rounded up, so cleanup never runs before the task expires for readers.
+			$scheduled = wp_schedule_single_event( (int) ceil( $now / 1000 ) + $ttl, self::DELETE_HOOK, array( $task['id'] ), true );
+		}
+		// Without its cleanup event a task nobody polls again would never be deleted.
 		if ( is_wp_error( $scheduled ) ) {
-			$store->delete( $task['id'] );
+			self::delete( $task['id'] );
 
 			return $scheduled;
 		}
-		// Rounded up, so cleanup never runs before the task expires for readers.
-		wp_schedule_single_event( (int) ceil( $now / 1000 ) + $ttl, self::DELETE_HOOK, array( $task['id'] ) );
 		self::spawn_cron();
 
 		return $task;

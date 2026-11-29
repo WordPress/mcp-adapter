@@ -624,6 +624,22 @@ final class TasksExtensionTest extends TestCase {
 		$this->assertSame( -32603, $error['code'] );
 		$this->assertSame( 0, self::$executions );
 
+		// A task that could not be scheduled for cleanup would outlive its TTL.
+		$scheduled     = array();
+		$block_cleanup = static function ( $pre, $event ) use ( &$scheduled ) {
+			$scheduled[] = $event;
+
+			return McpTaskManager::DELETE_HOOK === $event->hook ? new \WP_Error( 'blocked', 'Cleanup is blocked.' ) : $pre;
+		};
+		add_filter( 'pre_schedule_event', $block_cleanup, 10, 2 );
+		$error = $this->call_tool( 'optional', array( 'value' => 1 ) )['error'];
+		remove_filter( 'pre_schedule_event', $block_cleanup );
+		$this->assertSame( -32603, $error['code'] );
+		$this->assertCount( 2, $scheduled );
+		$task_id = $scheduled[0]->args[0];
+		$this->assertNull( McpTaskManager::store()->get( $task_id ) );
+		$this->assertFalse( wp_next_scheduled( McpTaskManager::RUN_HOOK, array( $task_id ) ) );
+
 		// A filter that returns something else leaves the default store in place.
 		add_filter( 'mcp_adapter_task_store', '__return_false' );
 		$this->assertInstanceOf( OptionsTaskStore::class, McpTaskManager::store() );
