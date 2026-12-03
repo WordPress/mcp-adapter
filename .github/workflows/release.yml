@@ -31,7 +31,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
         with:
           php-version: '8.5'
           coverage: none
@@ -56,7 +56,7 @@ jobs:
           COMPOSER_ROOT_VERSION: ${{ github.event.release.tag_name }}
 
       - name: Setup Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           cache: 'npm'
           node-version-file: '.nvmrc'
@@ -77,21 +77,32 @@ jobs:
         run: php bin/verify-release-manifests.php build/mcp-adapter
 
       - name: Upload artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mcp-adapter
           path: mcp-adapter.zip
 
       - name: Upload release asset
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           files: mcp-adapter.zip
           tag_name: ${{ github.event.release.tag_name }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Check WordPress.org deployment version
+        id: wordpress_org
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          php -r '
+            $version = preg_replace( "/^v/", "", getenv( "RELEASE_TAG" ) );
+            $deploy = preg_match( "/^[0-9]+\.[0-9]+\.[0-9]+$/D", $version ) && version_compare( $version, "0.7.0", ">=" );
+            echo "deploy=" . ( $deploy ? "true" : "false" ) . PHP_EOL;
+          ' >> "$GITHUB_OUTPUT"
+
       - name: Deploy to WordPress.org
-        if: ${{ !github.event.release.prerelease }}
+        if: ${{ !github.event.release.prerelease && steps.wordpress_org.outputs.deploy == 'true' }}
         uses: 10up/action-wordpress-plugin-deploy@54bd289b8525fd23a5c365ec369185f2966529c2 # v2.3.0
         env:
           BUILD_DIR: build/mcp-adapter

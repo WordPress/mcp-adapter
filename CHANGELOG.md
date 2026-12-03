@@ -8,6 +8,40 @@ All notable changes to this project will be documented in this file, per [the Ke
 - `mcp-adapter/discover-abilities` (tool `mcp-adapter-discover-abilities`) searches instead of listing every ability. It accepts optional `query`, `category`, `limit` (default 20, at most 50), and `offset`, and returns ranked results with `total`, `has_more`, an `input` signature, and true annotations per result. An empty query, or a query with no match, adds a per-category count. Before, it took no input and returned every public ability in one response; callers that rely on the full list must page with `offset`.
 - Clearer tool, parameter, and output field descriptions for `mcp-adapter/get-ability-info` and `mcp-adapter/execute-ability`. Their behavior is unchanged.
 
+## [0.7.2] - 2026-11-19
+
+### Changed
+- Ability-backed permission checks now prepare and validate input before the adapter pre-execution filters run. Integrations that supply required input or repair invalid input only in `mcp_adapter_pre_tool_call` or `mcp_adapter_pre_prompt_get` must migrate that preparation earlier. See the [compatibility and migration notes](docs/migration/ability-input-preparation.md), including the WordPress 7.1+ normalization-hook example ([#438](https://github.com/WordPress/mcp-adapter/issues/438), [#444](https://github.com/WordPress/mcp-adapter/pull/444)).
+- Jetpack Autoloader, which ships in the plugin ZIP, is updated from 6.0.1 to 6.0.3 ([#422](https://github.com/WordPress/mcp-adapter/pull/422), [#450](https://github.com/WordPress/mcp-adapter/pull/450)).
+- The site-owner guide separates a 404 that returns a web page from a `rest_no_route` JSON error and gives the checks for each case. The WordPress.org FAQ on connecting a client links to the guide ([#379](https://github.com/WordPress/mcp-adapter/pull/379), [#415](https://github.com/WordPress/mcp-adapter/pull/415)).
+
+### Fixed
+- After `initialize`, an HTTP request without the `MCP-Protocol-Version` header is accepted for every session and served with the negotiated version. Since 0.7.0 such a request received HTTP 400 unless the session was negotiated under `2024-11-05`, so clients that do not send the header could not get past `notifications/initialized`. A header that is sent must still match the negotiated version, and `2026-07-28` requests still require the header ([#411](https://github.com/WordPress/mcp-adapter/issues/411), [#416](https://github.com/WordPress/mcp-adapter/pull/416)).
+- The examples in `wp help mcp-adapter serve` use the registered command name, `wp mcp-adapter serve`, instead of `wp mcp serve` ([#423](https://github.com/WordPress/mcp-adapter/pull/423)).
+
+### Developer
+- A `CODEOWNERS` file makes the maintainers team the default owner of every file ([#407](https://github.com/WordPress/mcp-adapter/pull/407)).
+- Updated development dependencies: PHPStan to 2.3.5 with its PHP stubs, `wp-phpunit` to 7.1.3, `@wordpress/env` to 12.1.0, `@wordpress/scripts` to 36.1.0, other npm lockfile packages, and the GitHub Actions used by the workflows.
+
+## [0.7.1] - 2026-10-15
+
+### Added
+- A site-owner guide covers connecting AI clients, creating Application Passwords, testing a connection, and troubleshooting common setup problems ([#375](https://github.com/WordPress/mcp-adapter/pull/375)).
+
+### Changed
+- Unknown ability names now receive a plain error with up to three relevant, MCP-exposed ability names, or a pointer to the discovery tool when no close match exists. Abilities that are registered but not exposed through MCP receive the same `ability_not_found` response instead of `ability_not_public_mcp` ([#385](https://github.com/WordPress/mcp-adapter/pull/385)).
+
+### Fixed
+- Session creation rejects client initialization parameters larger than 4 KiB in their PHP serialized representation before writing session metadata. This Adapter storage limit applies to the legacy HTTP initialization lifecycle and direct `SessionManager::create_session()` calls; MCP itself does not impose this byte limit. Accepted parameters are preserved unchanged. Over HTTP an oversized `initialize` is answered as a client error (JSON-RPC `-32602` Invalid params) that names the limit; `SessionManager::validate_client_params()` exposes the same check and `create_session()` still returns `false`. Rejections are logged with byte counts only.
+- `clientInfo.icons` is omitted from the initialization parameters retained for later requests on any transport, so `McpRequestContext::client_info()` has no `icons` on 2025-11-25 requests after `initialize`. The schema allows `data:` URI icons of several kilobytes, the Adapter never renders a client's icon, and keeping them would push a spec-valid `initialize` over the session storage limit. The `initialize` request's own context still carries them.
+- A stored session map larger than its session count can legitimately hold (written by an earlier release) is deleted on the next read and reported through the error handler. The delete is conditional on the row still being oversized, so a concurrent request that already recovered it is unaffected, and changing `mcp_adapter_session_max_per_user` never discards valid sessions. The affected user re-initializes once. This replaces repeated failed multi-megabyte `UPDATE` queries, each logged in full by WordPress, with one small `DELETE`.
+- The canonical plugin registers its autoloader manifest before a duplicate check can load a bundled MCP Adapter class, allowing Jetpack Autoloader to compare available versions first. Already-loaded classes are still preserved and reported as conflicts ([#366](https://github.com/WordPress/mcp-adapter/pull/366)).
+- Unknown ability names supplied by MCP clients no longer trigger WordPress `_doing_it_wrong()` notices ([#331](https://github.com/WordPress/mcp-adapter/issues/331), [#385](https://github.com/WordPress/mcp-adapter/pull/385)).
+
+### Developer
+- WordPress.org deployment is skipped for stable release versions below `0.7.0`; GitHub release packaging remains available for those maintenance releases ([#387](https://github.com/WordPress/mcp-adapter/pull/387)).
+- Updated PHPStan, its PHP stubs, and `@wordpress/env` development dependencies ([#372](https://github.com/WordPress/mcp-adapter/pull/372), [#373](https://github.com/WordPress/mcp-adapter/pull/373)).
+
 ## [0.7.0] - 2026-10-02
 
 ### Breaking Changes

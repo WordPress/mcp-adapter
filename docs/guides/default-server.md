@@ -162,6 +162,8 @@ Two filters control session behavior:
 
 **`mcp_adapter_session_max_per_user`** — Maximum number of concurrent sessions a single user can have on the current site. When the limit is reached the oldest session is automatically evicted. Default: `32`.
 
+All of a user's sessions are stored in one user meta row, and each session keeps at most 4 KiB of serialized client initialization parameters. An `initialize` request with larger parameters is rejected with JSON-RPC `-32602` Invalid params. Client icons (`clientInfo.icons`) are not stored and do not count toward the limit. With the default of 32 sessions the row stays under 140 KB and each session write under 540 KB after SQL escaping, which fits a 1 MB `max_allowed_packet`. Raising this limit scales both numbers linearly, so keep the result inside your database server's `max_allowed_packet`.
+
 ```php
 // Allow at most 5 concurrent sessions per user on the current site
 add_filter( 'mcp_adapter_session_max_per_user', function () {
@@ -322,7 +324,7 @@ The AI agent uses these three tools in combination to systematically explore and
 - Requires authenticated WordPress user
 - Requires `read` capability (customizable via `mcp_adapter_get_ability_info_capability` filter)
 - Only works with abilities that have effective MCP public exposure
-- Returns `ability_not_public_mcp` error for non-public abilities
+- Returns `ability_not_found` for abilities that are not exposed via MCP, the same answer as for an unknown name
 
 **Output Format**:
 ```json
@@ -481,8 +483,7 @@ The default server uses structured error handling:
 ### Common Error Codes
 - `authentication_required`: User not logged in
 - `insufficient_capability`: User lacks required WordPress capability
-- `ability_not_found`: Requested ability doesn't exist
-- `ability_not_public_mcp`: Ability is not exposed via MCP
+- `ability_not_found`: Requested ability doesn't exist, or is not exposed via MCP
 - `missing_ability_name`: Required ability name parameter missing
 
 ### Error Response Format
