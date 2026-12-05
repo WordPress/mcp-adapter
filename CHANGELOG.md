@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file, per [the Ke
 ## [Unreleased]
 
 ### Added
-- PoC: consume core abilities from the `wordpress-abilities` package. Provided abilities are registered with WordPress and then surfaced through the default server's layered-discovery meta-tools.
+- Consume core abilities from the `wordpress-abilities` package. Provided abilities are registered with WordPress and then surfaced through the default server's layered-discovery meta-tools.
 
 ## [0.7.2] - 2026-11-19
 
