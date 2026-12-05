@@ -137,10 +137,14 @@ final class WordpressAbilitiesConsumptionTest extends TestCase {
 	 */
 	public function test_registration_gate_consults_its_filter(): void {
 		$flag   = new \ReflectionProperty( McpAdapter::class, 'abilities_registered' );
-		$flag->setAccessible( true );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$flag->setAccessible( true );
+		}
 
 		$method = new \ReflectionMethod( McpAdapter::class, 'register_wordpress_abilities' );
-		$method->setAccessible( true );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$method->setAccessible( true );
+		}
 
 		$seen     = null;
 		$listener = static function ( $value ) use ( &$seen ) {
@@ -309,11 +313,15 @@ final class WordpressAbilitiesConsumptionTest extends TestCase {
 		$reflection = new \ReflectionClass( McpAdapter::instance() );
 
 		$servers_property = $reflection->getProperty( 'servers' );
-		$servers_property->setAccessible( true );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$servers_property->setAccessible( true );
+		}
 		$servers_property->setValue( McpAdapter::instance(), array() );
 
 		$initialized_property = $reflection->getProperty( 'initialized' );
-		$initialized_property->setAccessible( true );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$initialized_property->setAccessible( true );
+		}
 		$initialized_property->setValue( null, false );
 	}
 
