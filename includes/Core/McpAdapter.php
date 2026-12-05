@@ -54,6 +54,14 @@ final class McpAdapter {
 	 * @var bool
 	 */
 	private static bool $initialized = false;
+
+	/**
+	 * Whether the package's ability registration has been consulted once.
+	 *
+	 * @var bool
+	 */
+	private static bool $abilities_registered = false;
+
 	/**
 	 * Registered servers
 	 *
@@ -74,20 +82,6 @@ final class McpAdapter {
 			add_action( 'wp_abilities_api_categories_init', array( self::$instance, 'register_default_category' ) );
 			add_action( 'wp_abilities_api_init', array( self::$instance, 'register_default_abilities' ) );
 
-			/**
-			 * Filters whether to register canonical abilities for core WP entities
-			 * (posts, users, content, media, etc.)
-			 *
-			 * Return false to prevent these abilities from being registered.
-			 *
-			 * @since n.e.x.t
-			 *
-			 * @param bool $register_abilities Whether to register WP abilities. Default true.
-			*/
-			if ( (bool) apply_filters( 'mcp_adapter_register_wordpress_abilities', true ) ) {
-				Registrar::register_all();
-			}
-
 			// In WP-CLI context, initialize immediately so commands have access to servers
 			if ( defined( 'WP_CLI' ) && constant( 'WP_CLI' ) ) {
 				add_action( 'init', array( self::$instance, 'init' ), 20 );
@@ -97,7 +91,39 @@ final class McpAdapter {
 			}
 		}
 
+		self::register_wordpress_abilities();
+
 		return self::$instance;
+	}
+
+	/**
+	 * Registers canonical abilities from the `wordpress/abilities` package
+	 * once per process, consulting the opt-out filter first.
+	 *
+	 * @return void
+	 */
+	private static function register_wordpress_abilities(): void {
+		if ( self::$abilities_registered ) {
+			return;
+		}
+
+		self::$abilities_registered = true;
+
+		/**
+		 * Filters whether to register canonical abilities for core WP entities
+		 * (posts, users, content, media, etc.)
+		 *
+		 * Return false to prevent these abilities from being registered.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param bool $register_abilities Whether to register WP abilities. Default true.
+		 */
+		if ( ! (bool) apply_filters( 'mcp_adapter_register_wordpress_abilities', true ) ) {
+			return;
+		}
+
+		Registrar::register_all();
 	}
 
 	/**
