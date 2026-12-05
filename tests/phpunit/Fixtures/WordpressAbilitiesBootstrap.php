@@ -70,7 +70,12 @@ $tool_names = null !== $server
 	: array();
 
 $wp_abilities_test_result = array(
-	'abilities'       => array_keys( WP_Abilities_Registry::get_instance()->get_all_registered() ),
+	'abilities'       => array_map(
+		static function ( $ability ) {
+			return $ability->get_meta()['source'] ?? null;
+		},
+		WP_Abilities_Registry::get_instance()->get_all_registered()
+	),
 	'categories'      => array_keys( WP_Ability_Categories_Registry::get_instance()->get_all_registered() ),
 	'server_created'  => null !== $server,
 	'default_tools'   => $tool_names,
