@@ -2,7 +2,7 @@
 Contributors:      wordpressdotorg, ovidiu-galatan, justlevine
 Tags:              mcp, ai, abilities-api, model-context-protocol
 Requires at least: 6.9
-Tested up to:      7.1
+Tested up to:      7.2
 Requires PHP:      7.4
 Stable tag:        0.7.2
 License:           GPL-2.0-or-later
