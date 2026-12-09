@@ -159,7 +159,7 @@ final class McpWireOrchestrator {
 	 * @param \stdClass $message Decoded message used to recover revision selection when needed.
 	 * @param string|null $header_revision Protocol-version header, if supplied.
 	 *
-	 * @return int HTTP status selected for the response error code and revision.
+	 * @return int<100, 599> HTTP status selected for the response error code and revision.
 	 */
 	public function http_response_status( $response, ?McpRequestContext $context, \stdClass $message, ?string $header_revision ): int {
 		$code = $this->response_error_code( $response );

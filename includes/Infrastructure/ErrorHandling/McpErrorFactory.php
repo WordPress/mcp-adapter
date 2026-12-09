@@ -304,7 +304,7 @@ class McpErrorFactory {
 	 *
 	 * @param mixed $error_response Logical error envelope.
 	 *
-	 * @return int HTTP status; 200 when no recognized error code is present.
+	 * @return int<100, 599> HTTP status; 200 when no recognized error code is present.
 	 */
 	public static function get_http_status_for_error( $error_response ): int {
 		$code = is_array( $error_response ) ? ( $error_response['error']['code'] ?? 0 ) : 0;
@@ -318,7 +318,7 @@ class McpErrorFactory {
 	 *
 	 * @param mixed $mcp_error_code Numeric protocol error code.
 	 *
-	 * @return int HTTP status; unmapped codes and Invalid Params default to 200.
+	 * @return int<100, 599> HTTP status; unmapped codes and Invalid Params default to 200.
 	 */
 	public static function mcp_error_to_http_status( $mcp_error_code ): int {
 		$code = is_numeric( $mcp_error_code ) ? (int) $mcp_error_code : 0;
