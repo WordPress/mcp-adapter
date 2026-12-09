@@ -168,10 +168,10 @@ jobs:
         wp: [latest, trunk, '7.1', '7.0', '6.9']
         coverage: [false]
         include:
-          - php: '8.6'
+          - php: '8.5'
             wp: latest
             coverage: true
-          - php: '8.6'
+          - php: '8.5'
             wp: trunk
             coverage: true
     env:
