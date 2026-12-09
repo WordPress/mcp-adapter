@@ -53,10 +53,31 @@ final class ClientsPage {
 	public function register_hooks(): void {
 		add_action( 'admin_menu', array( $this, 'add_page' ) );
 		add_action( 'admin_head', array( $this, 'hide_add_page_from_menu' ) );
+		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_action( 'admin_post_' . self::ADD_ACTION, array( $this, 'handle_add' ) );
 		add_action( 'admin_post_' . self::UPDATE_ACTION, array( $this, 'handle_update' ) );
 		add_action( 'admin_post_' . self::SECRET_ACTION, array( $this, 'handle_secret' ) );
 		add_action( 'admin_post_' . self::DELETE_ACTION, array( $this, 'handle_delete' ) );
+	}
+
+	/**
+	 * Loads assets only on the OAuth client administration screens.
+	 *
+	 * @param string $hook_suffix Current admin page hook.
+	 */
+	public function enqueue_assets( string $hook_suffix ): void {
+		$pages = array(
+			'settings_page_' . self::SLUG,
+			'settings_page_' . self::ADD_SLUG,
+		);
+		if ( ! in_array( $hook_suffix, $pages, true ) ) {
+			return;
+		}
+
+		$style_path  = __DIR__ . '/clients-page.css';
+		$script_path = __DIR__ . '/clients-page.js';
+		wp_enqueue_style( 'oauth-server-clients', plugins_url( 'clients-page.css', __FILE__ ), array(), (string) filemtime( $style_path ) );
+		wp_enqueue_script( 'oauth-server-clients', plugins_url( 'clients-page.js', __FILE__ ), array(), (string) filemtime( $script_path ), true );
 	}
 
 	/**
@@ -196,7 +217,6 @@ final class ClientsPage {
 		<div class="wrap">
 			<?php if ( null !== $client ) : ?>
 				<h1 class="wp-heading-inline"><?php echo esc_html( $client->get_name() ); ?></h1>
-				<a href="<?php echo esc_url( $this->page_url() ); ?>" class="page-title-action"><?php esc_html_e( 'All clients', 'mcp-adapter' ); ?></a>
 				<hr class="wp-header-end" />
 			<?php else : ?>
 				<h1 class="wp-heading-inline"><?php esc_html_e( 'OAuth Clients', 'mcp-adapter' ); ?></h1>
@@ -213,7 +233,11 @@ final class ClientsPage {
 
 			<?php
 			if ( null !== $client ) {
+				echo '<div class="oauth-server-admin-layout"><main>';
 				$this->render_edit( $client );
+				echo '</main>';
+				$this->render_navigation( self::SLUG );
+				echo '</div>';
 			} else {
 				if ( '' !== $client_id ) {
 					echo '<div class="notice notice-error"><p>' . esc_html__( 'That client no longer exists.', 'mcp-adapter' ) . '</p></div>';
@@ -233,7 +257,6 @@ final class ClientsPage {
 		?>
 		<div class="wrap">
 			<h1 class="wp-heading-inline"><?php esc_html_e( 'Add OAuth Client', 'mcp-adapter' ); ?></h1>
-			<a href="<?php echo esc_url( $this->page_url() ); ?>" class="page-title-action"><?php esc_html_e( 'All clients', 'mcp-adapter' ); ?></a>
 			<hr class="wp-header-end" />
 
 			<?php if ( ! Server::is_available() ) : ?>
@@ -242,6 +265,9 @@ final class ClientsPage {
 
 			<?php $this->render_notice( $notice, null ); ?>
 
+			<div class="oauth-server-admin-layout">
+			<main>
+			<p><?php esc_html_e( 'Register an application manually using the callback addresses supplied by its developer.', 'mcp-adapter' ); ?></p>
 			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 				<input type="hidden" name="action" value="<?php echo esc_attr( self::ADD_ACTION ); ?>" />
 				<?php wp_nonce_field( self::ADD_ACTION ); ?>
@@ -257,6 +283,9 @@ final class ClientsPage {
 				</table>
 				<?php submit_button( __( 'Add client', 'mcp-adapter' ) ); ?>
 			</form>
+			</main>
+			<?php $this->render_navigation( self::ADD_SLUG ); ?>
+			</div>
 		</div>
 		<?php
 	}
@@ -267,6 +296,8 @@ final class ClientsPage {
 	private function render_list(): void {
 		$clients = $this->clients->all();
 		?>
+		<h2><?php esc_html_e( 'Getting started', 'mcp-adapter' ); ?></h2>
+		<p><?php esc_html_e( 'Applications that publish a Client ID Metadata Document can ask an administrator for approval automatically. To register another application manually, choose Add client, enter its callback addresses, then copy the generated credentials into the application. Each user still approves access to their own account.', 'mcp-adapter' ); ?></p>
 		<table class="widefat striped" style="margin:1em 0 2em;">
 			<thead>
 				<tr>
@@ -357,11 +388,13 @@ final class ClientsPage {
 				: esc_html__( 'This is a public client. It has no secret and relies on PKCE, which suits desktop and browser apps.', 'mcp-adapter' );
 			?>
 		</p>
-		<div style="display:flex;gap:8px;">
-			<?php $this->render_secret_button( $client, 'new', $client->is_confidential() ? __( 'Generate new secret', 'mcp-adapter' ) : __( 'Generate a secret', 'mcp-adapter' ) ); ?>
+		<div class="oauth-server-secret-actions">
+			<?php $this->render_secret_button( $client, 'new', $client->is_confidential() ? __( 'Generate new secret', 'mcp-adapter' ) : __( 'Generate a secret', 'mcp-adapter' ), false ); ?>
 			<?php
 			if ( $client->is_confidential() ) {
-				$this->render_secret_button( $client, 'remove', __( 'Remove secret', 'mcp-adapter' ) );
+				echo '<div class="oauth-server-destructive-action">';
+				$this->render_secret_button( $client, 'remove', __( 'Remove secret', 'mcp-adapter' ), true );
+				echo '</div>';
 			}
 			?>
 		</div>
@@ -399,11 +432,12 @@ final class ClientsPage {
 	/**
 	 * Renders a button that generates or removes a client secret.
 	 *
-	 * @param Client $client Client.
-	 * @param string                   $mode   'new' or 'remove'.
-	 * @param string                   $label  Button label.
+	 * @param Client $client      Client.
+	 * @param string $mode        'new' or 'remove'.
+	 * @param string $label       Button label.
+	 * @param bool   $destructive Whether this is a destructive action.
 	 */
-	private function render_secret_button( Client $client, string $mode, string $label ): void {
+	private function render_secret_button( Client $client, string $mode, string $label, bool $destructive ): void {
 		$confirm = 'remove' === $mode
 			? __( 'Remove the secret? The application must then sign in as a public client.', 'mcp-adapter' )
 			: __( 'Generate a new secret? Any existing secret stops working at once.', 'mcp-adapter' );
@@ -413,7 +447,7 @@ final class ClientsPage {
 			<input type="hidden" name="client_id" value="<?php echo esc_attr( $client->get_id() ); ?>" />
 			<input type="hidden" name="mode" value="<?php echo esc_attr( $mode ); ?>" />
 			<?php wp_nonce_field( self::SECRET_ACTION . '_' . $client->get_id() ); ?>
-			<button type="submit" class="button"><?php echo esc_html( $label ); ?></button>
+			<button type="submit" class="<?php echo esc_attr( $destructive ? 'button-link button-link-delete' : 'button' ); ?>"><?php echo esc_html( $label ); ?></button>
 		</form>
 		<?php
 	}
@@ -455,14 +489,60 @@ final class ClientsPage {
 		?>
 		<div class="notice notice-success">
 			<p><?php echo esc_html( $notice['success'] ); ?></p>
-			<?php if ( null !== $client && ! empty( $notice['secret'] ) ) : ?>
-				<p><?php esc_html_e( 'Client ID:', 'mcp-adapter' ); ?> <code><?php echo esc_html( $client->get_id() ); ?></code></p>
-				<p><?php esc_html_e( 'Client secret:', 'mcp-adapter' ); ?> <code><?php echo esc_html( (string) $notice['secret'] ); ?></code></p>
-				<p><strong><?php esc_html_e( 'Copy the secret now. It will not be shown again.', 'mcp-adapter' ); ?></strong></p>
-			<?php elseif ( null !== $client && isset( $notice['secret'] ) ) : ?>
-				<p><?php esc_html_e( 'Client ID:', 'mcp-adapter' ); ?> <code><?php echo esc_html( $client->get_id() ); ?></code></p>
-			<?php endif; ?>
 		</div>
+		<?php if ( null !== $client && array_key_exists( 'secret', $notice ) ) : ?>
+			<div class="notice notice-warning oauth-server-credentials">
+				<p><strong><?php echo ! empty( $notice['secret'] ) ? esc_html__( 'Save these credentials now. The client secret will not be shown again.', 'mcp-adapter' ) : esc_html__( 'Copy this client ID into the application.', 'mcp-adapter' ); ?></strong></p>
+				<?php $this->render_copy_field( 'client-id', __( 'Client ID', 'mcp-adapter' ), $client->get_id() ); ?>
+				<?php if ( ! empty( $notice['secret'] ) ) : ?>
+					<?php $this->render_copy_field( 'client-secret', __( 'Client secret', 'mcp-adapter' ), (string) $notice['secret'] ); ?>
+				<?php endif; ?>
+				<p class="screen-reader-text" aria-live="polite" data-oauth-copy-status></p>
+			</div>
+		<?php endif; ?>
+		<?php
+	}
+
+	/**
+	 * Renders a read-only credential with an accessible copy control.
+	 *
+	 * @param string $id    Field identifier.
+	 * @param string $label Field label.
+	 * @param string $value Credential value.
+	 */
+	private function render_copy_field( string $id, string $label, string $value ): void {
+		$field_id = 'oauth-server-' . $id;
+		/* translators: %s: credential field label. */
+		$copied = sprintf( __( '%s copied.', 'mcp-adapter' ), $label );
+		?>
+		<div class="oauth-server-copy-field">
+			<label for="<?php echo esc_attr( $field_id ); ?>"><?php echo esc_html( $label ); ?></label>
+			<input type="text" id="<?php echo esc_attr( $field_id ); ?>" class="regular-text code" readonly value="<?php echo esc_attr( $value ); ?>" />
+			<button type="button" class="button" data-oauth-copy-target="<?php echo esc_attr( $field_id ); ?>" data-oauth-copy-message="<?php echo esc_attr( $copied ); ?>"><?php esc_html_e( 'Copy', 'mcp-adapter' ); ?></button>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Renders navigation beside the add and edit screens.
+	 *
+	 * @param string $current Current page slug.
+	 */
+	private function render_navigation( string $current ): void {
+		?>
+		<aside class="oauth-server-admin-sidebar">
+			<div class="postbox">
+				<h2 class="hndle"><?php esc_html_e( 'OAuth clients', 'mcp-adapter' ); ?></h2>
+				<div class="inside">
+					<nav aria-label="<?php esc_attr_e( 'OAuth client pages', 'mcp-adapter' ); ?>">
+						<ul>
+							<li><a href="<?php echo esc_url( $this->page_url() ); ?>"<?php echo self::SLUG === $current ? ' aria-current="page"' : ''; ?>><?php esc_html_e( 'All clients', 'mcp-adapter' ); ?></a></li>
+							<li><a href="<?php echo esc_url( $this->add_url() ); ?>"<?php echo self::ADD_SLUG === $current ? ' aria-current="page"' : ''; ?>><?php esc_html_e( 'Add client', 'mcp-adapter' ); ?></a></li>
+						</ul>
+					</nav>
+				</div>
+			</div>
+		</aside>
 		<?php
 	}
 

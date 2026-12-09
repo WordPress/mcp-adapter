@@ -1,0 +1,82 @@
+.oauth-server-admin-layout {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 240px;
+	gap: 32px;
+	align-items: start;
+	max-width: 1100px;
+}
+
+.oauth-server-admin-sidebar {
+	margin-top: 20px;
+}
+
+.oauth-server-admin-sidebar .hndle {
+	padding: 8px 12px;
+}
+
+.oauth-server-admin-sidebar ul {
+	margin: 0;
+}
+
+.oauth-server-admin-sidebar li:last-child {
+	margin-bottom: 0;
+}
+
+.oauth-server-admin-sidebar [aria-current="page"] {
+	font-weight: 600;
+	color: #1d2327;
+	text-decoration: none;
+	pointer-events: none;
+}
+
+.oauth-server-credentials {
+	padding-bottom: 12px;
+}
+
+.oauth-server-copy-field {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 4px 8px;
+	max-width: 720px;
+	margin: 12px 0;
+}
+
+.oauth-server-copy-field label {
+	grid-column: 1 / -1;
+	font-weight: 600;
+}
+
+.oauth-server-copy-field input {
+	width: 100%;
+	max-width: none;
+}
+
+.oauth-server-secret-actions {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+}
+
+.oauth-server-destructive-action {
+	padding-left: 16px;
+	border-left: 1px solid #dcdcde;
+}
+
+@media screen and (max-width: 782px) {
+	.oauth-server-admin-layout {
+		grid-template-columns: 1fr;
+		gap: 0;
+	}
+
+	.oauth-server-admin-sidebar {
+		order: -1;
+	}
+
+	.oauth-server-copy-field {
+		grid-template-columns: 1fr;
+	}
+
+	.oauth-server-copy-field label {
+		grid-column: auto;
+	}
+}
