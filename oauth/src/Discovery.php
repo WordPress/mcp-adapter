@@ -88,6 +88,13 @@ final class Discovery {
 		}
 
 		[ $document, $suffix ] = $match;
+		$route                 = null;
+		if ( self::PROTECTED_RESOURCE === $document ) {
+			$route = '' === $suffix ? ( $this->resources->routes()[0] ?? null ) : $this->resources->find_by_path( $suffix );
+			if ( '' !== $suffix && null === $route ) {
+				return $do_parse;
+			}
+		}
 
 		header( 'Access-Control-Allow-Origin: *' );
 		header( 'Access-Control-Allow-Methods: GET, OPTIONS' );
@@ -102,7 +109,6 @@ final class Discovery {
 			wp_send_json( $this->authorization_server_metadata() );
 		}
 
-		$route = '' === $suffix ? ( $this->resources->routes()[0] ?? null ) : $this->resources->find_by_path( $suffix );
 		if ( null === $route ) {
 			wp_send_json( array( 'error' => 'not_found' ), 404 );
 		}
