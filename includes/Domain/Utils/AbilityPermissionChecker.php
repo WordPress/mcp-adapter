@@ -28,6 +28,7 @@ final class AbilityPermissionChecker {
 	public static function check( \WP_Ability $ability, $arguments ) {
 		$input = AbilityArgumentNormalizer::normalize( $ability, $arguments );
 
+		// @phpstan-ignore function.alreadyNarrowedType (@todo remove when minimum version is WP7.2)
 		if ( method_exists( $ability, 'prepare_input' ) ) {
 			$input = $ability->prepare_input( $input );
 			return is_wp_error( $input ) ? $input : $ability->check_permissions( $input );
