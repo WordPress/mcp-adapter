@@ -13,6 +13,8 @@ use WP\MCP\Domain\Prompts\Contracts\McpPromptBuilderInterface;
 use WP\MCP\Domain\Prompts\McpPrompt;
 use WP\MCP\Domain\Resources\McpResource;
 use WP\MCP\Domain\Tools\McpTool;
+use WP\MCP\Extensions\Contracts\McpExtensionInterface;
+use WP\MCP\Extensions\McpExtensionRegistry;
 use WP\MCP\Infrastructure\ErrorHandling\Contracts\McpErrorHandlerInterface;
 use WP\MCP\Infrastructure\ErrorHandling\NullMcpErrorHandler;
 use WP\MCP\Infrastructure\Observability\Contracts\McpObservabilityHandlerInterface;
@@ -118,6 +120,15 @@ class McpServer {
 	 */
 	private $transport_permission_callback;
 
+	/**
+	 * Registry of the MCP protocol extensions this server offers.
+	 *
+	 * Created on first use, so a subclass constructor that does not call the
+	 * parent constructor still works.
+	 *
+	 * @var \WP\MCP\Extensions\McpExtensionRegistry|null
+	 */
+	private ?McpExtensionRegistry $extension_registry = null;
 
 	/**
 	 * Constructor.
@@ -477,5 +488,79 @@ class McpServer {
 	 */
 	public function get_schemas(): Schemas {
 		return $this->schemas;
+	}
+
+	/**
+	 * Register an MCP protocol extension on this server.
+	 *
+	 * Extensions are off until registered. Register them in `mcp_adapter_init`,
+	 * after creating the server. For the default server, use the `extensions`
+	 * key of `mcp_adapter_default_server_config`.
+	 *
+	 * Registration is atomic: an extension that fails validation adds nothing.
+	 * Validation fails when the identifier does not follow the MCP extension
+	 * identifier rules, when the identifier is already registered on this server,
+	 * when the protocol version list is empty or not a list of strings, or when
+	 * the extension returns request handlers, which are not routed yet.
+	 *
+	 * @experimental This method may change or be removed in a minor release.
+	 *               See "Experimental APIs" in CONTRIBUTING.md.
+	 * @since n.e.x.t
+	 *
+	 * @param \WP\MCP\Extensions\Contracts\McpExtensionInterface $extension Extension to register.
+	 *
+	 * @return true|\WP_Error True on success, WP_Error when validation fails.
+	 */
+	public function register_extension( McpExtensionInterface $extension ) {
+		return $this->extension_registry()->register( $extension );
+	}
+
+	/**
+	 * Get the registered extensions this server offers on one request.
+	 *
+	 * An extension is offered when it is defined for the negotiated protocol
+	 * version, its settings are not null, and `mcp_adapter_server_capabilities`
+	 * keeps its entry. This is the same set the server advertises in
+	 * `capabilities.extensions`. The result is computed once per request context.
+	 *
+	 * @experimental This method may change or be removed in a minor release.
+	 *               See "Experimental APIs" in CONTRIBUTING.md.
+	 * @since n.e.x.t
+	 *
+	 * @param \WP\MCP\Core\McpRequestContext $context Exact request context.
+	 *
+	 * @return array<string, \stdClass> Extension identifier to advertised settings.
+	 */
+	public function offered_extensions( McpRequestContext $context ): array {
+		return $this->extension_registry()->offered( $context );
+	}
+
+	/**
+	 * Get the server capabilities advertised on one request.
+	 *
+	 * Used by `initialize` and `server/discover`. The result is computed once per
+	 * request context. Change it with `mcp_adapter_server_capabilities`.
+	 *
+	 * @experimental This method may change or be removed in a minor release.
+	 *               See "Experimental APIs" in CONTRIBUTING.md.
+	 * @since n.e.x.t
+	 *
+	 * @param \WP\MCP\Core\McpRequestContext $context Exact request context.
+	 *
+	 * @return array<string, mixed> Logical `ServerCapabilities` data.
+	 */
+	public function get_server_capabilities( McpRequestContext $context ): array {
+		return $this->extension_registry()->capabilities( $context );
+	}
+
+	/**
+	 * Get the extension registry, creating it on first use.
+	 */
+	private function extension_registry(): McpExtensionRegistry {
+		if ( null === $this->extension_registry ) {
+			$this->extension_registry = new McpExtensionRegistry( $this );
+		}
+
+		return $this->extension_registry;
 	}
 }

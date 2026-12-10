@@ -10,7 +10,6 @@ declare( strict_types=1 );
 namespace WP\MCP\Transport\Infrastructure;
 
 use WP\MCP\Core\McpRequestContext;
-use WP\MCP\Core\McpServerCapabilities;
 use WP\MCP\Core\McpVersionNegotiator;
 use WP\MCP\Infrastructure\ErrorHandling\McpErrorFactory;
 use WP\MCP\Infrastructure\Observability\ErrorLogMcpObservabilityHandler;
@@ -326,7 +325,7 @@ class RequestRouter {
 	private function create_discover_data( McpRequestContext $request_context ): array {
 		return array(
 			'supportedVersions' => McpVersionNegotiator::SUPPORTED_PROTOCOL_VERSIONS,
-			'capabilities'      => McpServerCapabilities::for_request( $this->context->mcp_server, $request_context ),
+			'capabilities'      => $this->context->mcp_server->get_server_capabilities( $request_context ),
 			'instructions'      => $this->context->mcp_server->get_server_description(),
 		);
 	}

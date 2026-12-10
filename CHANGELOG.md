@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file, per [the Keep a Changelog standard](http://keepachangelog.com/), and will adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Experimental per-server MCP protocol extensions: `McpExtensionInterface`, `McpServer::register_extension()`, `McpServer::offered_extensions()`, `McpServer::get_server_capabilities()`, and an `extensions` key in `mcp_adapter_default_server_config`. A registered extension is advertised in `capabilities.extensions` of `initialize` and `server/discover`, only on the negotiated protocol versions it lists. This API is marked `@experimental` and may change in a minor release. Advertising `capabilities.extensions` through `initialize` extends the 2025-11-25 schema, which does not define the field, as the MCP extensions overview describes. See the [extensions guide](docs/guides/extensions.md).
+
+### Changed
+- A legacy `initialize` request keeps only the `capabilities.extensions` entries that are JSON objects. Other entries, such as `[]`, are removed before the session is stored, so a client's `{}` reads as a declaration and `[]` does not, on the handshake and on every later request of the session.
+- `capabilities.extensions` entries returned by `mcp_adapter_server_capabilities` that are not objects are removed with a warning on every revision.
+
 ## [0.7.3] - 2026-12-10
 
 ### Changed

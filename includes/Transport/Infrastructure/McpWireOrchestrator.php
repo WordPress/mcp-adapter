@@ -202,6 +202,7 @@ final class McpWireOrchestrator {
 	 * @since 0.7.0
 	 */
 	public function process( \stdClass $message, string $transport, array $transport_metadata = array(), ?array $client_params_2025_11_25 = null ): array {
+		$message = $this->without_invalid_extension_declarations( $message );
 		$generic = $this->decoder->to_associative( $message );
 		if ( ! is_array( $generic ) ) {
 			return $this->failure( McpErrorFactory::invalid_request( null, 'Message must be an object' ) );
@@ -453,11 +454,108 @@ final class McpWireOrchestrator {
 	private function context_2025_11_25( array $generic, string $transport, array $metadata, ?array $client_params_2025_11_25 ): McpRequestContext {
 		$params       = 'initialize' === $generic['method'] ? ( $generic['params'] ?? array() ) : ( $client_params_2025_11_25 ?? array() );
 		$capabilities = $this->to_object( $params['capabilities'] ?? array() );
-		$client_info  = isset( $params['clientInfo'] ) ? $this->to_object( $params['clientInfo'] ) : null;
-		$negotiated   = self::negotiated_protocol_version( $params );
+		if ( property_exists( $capabilities, 'extensions' ) ) {
+			$this->rebuild_extension_declarations( $capabilities );
+		}
+		$client_info = isset( $params['clientInfo'] ) ? $this->to_object( $params['clientInfo'] ) : null;
+		$negotiated  = self::negotiated_protocol_version( $params );
 
 		$schema = $this->transport_context->mcp_server->get_schemas()->forVersion( McpVersionNegotiator::schema_version_for( $negotiated ) );
 		return new McpRequestContext( $schema, $capabilities, $client_info, $transport, $metadata, $negotiated );
+	}
+
+	/**
+	 * Remove the extension declarations of a legacy `initialize` that are not JSON objects.
+	 *
+	 * The 2025-11-25 schema does not define `capabilities.extensions`, and the
+	 * associative view of the message turns `{}` and `[]` into the same empty
+	 * array. Only here, on the decoded message, can the two be told apart. An
+	 * empty object declares support; `[]` and other non-object values are not
+	 * valid settings and are dropped. Everything after this reads the cleaned
+	 * message: the handshake context, the hydrated request and the stored
+	 * session parameters. The caller's message is not changed.
+	 *
+	 * Adapter-side extension of the 2025-11-25 schema: `capabilities.extensions`
+	 * is a 2026-07-28 field that SDKs also negotiate through `initialize`.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param \stdClass $message Decoded JSON-RPC message.
+	 *
+	 * @return \stdClass The message, or a copy without invalid extension declarations.
+	 */
+	private function without_invalid_extension_declarations( \stdClass $message ): \stdClass {
+		if ( 'initialize' !== ( $message->method ?? null )
+			|| ! ( $message->params ?? null ) instanceof \stdClass
+			|| ! ( $message->params->capabilities ?? null ) instanceof \stdClass
+			|| ! property_exists( $message->params->capabilities, 'extensions' ) ) {
+			return $message;
+		}
+
+		$extensions = $message->params->capabilities->extensions;
+		$valid      = null;
+		if ( $extensions instanceof \stdClass ) {
+			$valid = new \stdClass();
+			foreach ( get_object_vars( $extensions ) as $id => $settings ) {
+				if ( ! $settings instanceof \stdClass ) {
+					continue;
+				}
+
+				$valid->{$id} = $settings;
+			}
+
+			if ( get_object_vars( $valid ) === get_object_vars( $extensions ) ) {
+				return $message;
+			}
+		}
+
+		$copy                       = clone $message;
+		$copy->params               = clone $message->params;
+		$copy->params->capabilities = clone $message->params->capabilities;
+		if ( null === $valid ) {
+			unset( $copy->params->capabilities->extensions );
+		} else {
+			$copy->params->capabilities->extensions = $valid;
+		}
+
+		return $copy;
+	}
+
+	/**
+	 * Rebuild each legacy client extension declaration as an object.
+	 *
+	 * Legacy parameters are associative, so a declared `{}` arrives as an empty
+	 * array. Every entry left after {@see without_invalid_extension_declarations()}
+	 * was a JSON object, so each empty array is rebuilt as an empty object. Any
+	 * other value, which only a session stored by an older version can hold, is
+	 * removed.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param \stdClass $capabilities Client capabilities, changed in place.
+	 */
+	private function rebuild_extension_declarations( \stdClass $capabilities ): void {
+		$extensions = $capabilities->extensions;
+		if ( array() === $extensions ) {
+			$capabilities->extensions = new \stdClass();
+			return;
+		}
+		if ( ! $extensions instanceof \stdClass ) {
+			unset( $capabilities->extensions );
+			return;
+		}
+
+		foreach ( get_object_vars( $extensions ) as $id => $settings ) {
+			if ( $settings instanceof \stdClass ) {
+				continue;
+			}
+			if ( array() === $settings ) {
+				$extensions->{$id} = new \stdClass();
+				continue;
+			}
+
+			unset( $extensions->{$id} );
+		}
 	}
 
 	/**

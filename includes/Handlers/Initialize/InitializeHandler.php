@@ -11,7 +11,6 @@ namespace WP\MCP\Handlers\Initialize;
 
 use WP\MCP\Core\McpRequestContext;
 use WP\MCP\Core\McpServer;
-use WP\MCP\Core\McpServerCapabilities;
 use WP\McpSchema\Record\InitializeRequest;
 use WP\McpSchema\Record\InitializeResult;
 
@@ -53,7 +52,7 @@ class InitializeHandler {
 			InitializeResult::class,
 			array(
 				'protocolVersion' => $request_context->protocol_version(),
-				'capabilities'    => McpServerCapabilities::for_request( $this->mcp, $request_context ),
+				'capabilities'    => $this->mcp->get_server_capabilities( $request_context ),
 				'serverInfo'      => array(
 					'name'    => $this->mcp->get_server_name(),
 					'version' => $this->mcp->get_server_version(),
@@ -73,6 +72,12 @@ class InitializeHandler {
 		 * entries, use `mcp_adapter_server_capabilities` instead. That filter
 		 * also covers `server/discover`, which 2026-07-28 clients use in place
 		 * of `initialize`.
+		 *
+		 * Do not add, remove, or change `capabilities.extensions` entries here.
+		 * The server decides which extensions it offers from
+		 * `mcp_adapter_server_capabilities` and does not read this filter's
+		 * output back, so a change here makes the response advertise extensions
+		 * the server does not offer, or hide extensions it does offer.
 		 *
 		 * The result is a record and cannot be changed in place. Encode it to
 		 * JSON, decode it to objects, change the data, and rebuild it through the

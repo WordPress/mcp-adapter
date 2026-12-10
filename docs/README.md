@@ -16,6 +16,7 @@ Documentation for the WordPress MCP Adapter - transform WordPress abilities into
 - **[MRTR Tools](guides/mrtr.md)** - Gather client input before completing a direct tool call
 - **[Transport Permissions](guides/transport-permissions.md)** - Custom authentication and access control
 - **[Custom Transports](guides/custom-transports.md)** - Specialized communication protocols
+- **[Protocol Extensions](guides/extensions.md)** - Advertise MCP protocol extensions (experimental)
 - **[Error Handling](guides/error-handling.md)** - Custom error logging and monitoring
 - **[Observability](guides/observability.md)** - Metrics tracking and monitoring integration
 - **[CLI Usage](guides/cli-usage.md)** - WP-CLI commands for STDIO transport

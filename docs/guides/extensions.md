@@ -1,0 +1,119 @@
+# MCP Protocol Extensions (experimental)
+
+> **Experimental.** `McpExtensionInterface`, `McpServer::register_extension()`, `McpServer::offered_extensions()`, `McpServer::get_server_capabilities()`, and the `extensions` key of `mcp_adapter_default_server_config` are marked `@experimental`. They may change or be removed in a minor release. See "Experimental APIs" in [CONTRIBUTING.md](../../CONTRIBUTING.md).
+
+An [MCP extension](https://modelcontextprotocol.io/extensions/overview) is an optional addition to the protocol, identified by a vendor-prefixed identifier such as `io.modelcontextprotocol/ui`. A server advertises the extensions it supports in `capabilities.extensions`, with one settings object per extension.
+
+The adapter lets you register extensions per server. A registered extension is advertised in:
+
+- the `initialize` result, for 2025-11-25 and the legacy versions it serves (`2025-06-18`, `2024-11-05`);
+- the `server/discover` result, for 2026-07-28.
+
+The 2025-11-25 schema does not define `capabilities.extensions`. Sending it through `initialize` is the convention the MCP extensions overview describes for older versions.
+
+Extensions are off by default. The adapter advertises nothing until code registers an extension.
+
+## Current limits
+
+This version advertises extensions only. It does not route extension request methods, serve extension resources, or change tool results. A server refuses to register an extension whose `get_request_handlers()` returns handlers.
+
+## Writing an extension
+
+Implement `WP\MCP\Extensions\Contracts\McpExtensionInterface`:
+
+```php
+use WP\MCP\Core\McpRequestContext;
+use WP\MCP\Core\McpVersionNegotiator;
+use WP\MCP\Extensions\Contracts\McpExtensionInterface;
+
+final class MyExtension implements McpExtensionInterface {
+
+	public function get_id(): string {
+		return 'com.example/my-extension';
+	}
+
+	public function get_protocol_versions(): array {
+		// Every version the adapter negotiates. List fewer when the
+		// extension's specification defines it for fewer versions.
+		return array_merge(
+			McpVersionNegotiator::SUPPORTED_PROTOCOL_VERSIONS,
+			McpVersionNegotiator::LEGACY_PROTOCOL_VERSIONS
+		);
+	}
+
+	public function get_settings( McpRequestContext $context ): ?\stdClass {
+		// An empty object advertises support with no settings.
+		// Return null to not advertise the extension on this request.
+		return (object) array( 'mimeTypes' => array( 'text/html' ) );
+	}
+
+	public function get_request_handlers( string $protocol_version ): array {
+		return array(); // Not routed yet.
+	}
+}
+```
+
+Rules:
+
+- **Identifier.** `{vendor-prefix}/{extension-name}`, with the rules of MCP `_meta` keys and a mandatory prefix. Each prefix label starts with a letter and ends with a letter or digit. Use a reversed domain name you own, such as `com.example/`. The `io.modelcontextprotocol/` prefix is for official MCP extensions.
+- **Protocol versions.** These are negotiated identifiers, as `McpRequestContext::protocol_version()` returns them, not schema revisions. A `2025-06-18` client is served by the 2025-11-25 schema but negotiates `2025-06-18`. An extension that lists only `2025-11-25` is not advertised to it. List only the versions the extension's specification defines.
+- **Settings.** Return a `\stdClass`, never an array. An empty PHP array is sent as `[]`, which is not a valid settings object.
+
+## Registering on your own server
+
+Register in `mcp_adapter_init`, after creating the server:
+
+```php
+add_action( 'mcp_adapter_init', function ( $adapter ) {
+	$adapter->create_server( 'my-server', /* ... */ );
+
+	$result = $adapter->get_server( 'my-server' )->register_extension( new MyExtension() );
+	if ( is_wp_error( $result ) ) {
+		// mcp_extension_invalid_id, mcp_extension_duplicate_id,
+		// mcp_extension_invalid_protocol_versions, mcp_extension_request_handlers_unsupported,
+		// or mcp_extension_exception.
+		error_log( $result->get_error_message() );
+	}
+} );
+```
+
+Registration is atomic: an extension that fails validation adds nothing. Each attempt is recorded through the server's observability handler as `mcp.extension.registration`, with `status`, `extension_id`, `server_id`, and `failure_reason` on failure.
+
+## Registering on the default server
+
+Use the `extensions` key of `mcp_adapter_default_server_config`:
+
+```php
+add_filter( 'mcp_adapter_default_server_config', function ( $config ) {
+	$config['extensions'][] = new MyExtension();
+	return $config;
+} );
+```
+
+An entry that is not an `McpExtensionInterface`, or that fails validation, is reported with `_doing_it_wrong()` and skipped.
+
+## What the server offers
+
+`McpServer::offered_extensions( $context )` returns the registered extensions the server offers on one request, keyed by identifier, with their advertised settings. An extension is offered when:
+
+1. its `get_protocol_versions()` includes the negotiated protocol version;
+2. its `get_settings()` returns an object; and
+3. `mcp_adapter_server_capabilities` keeps its entry.
+
+This is the same set the server advertises in `capabilities.extensions`. The result is computed once per request.
+
+## Changing the advertised capabilities
+
+The `mcp_adapter_server_capabilities` filter runs after the registered extensions are added. It can remove an extension's entry, which stops the server from offering it on that request. It can also add an entry for an identifier with no registered extension. That entry is only a declaration: the adapter serves nothing for it.
+
+An `extensions` entry that is not an object is removed with a warning.
+
+Do not change `capabilities.extensions` in `mcp_adapter_initialize_response`. The adapter does not read that filter's output back, so the response would no longer match what the server offers.
+
+## Client declarations on legacy versions
+
+A 2025-11-25 or older client declares extensions in `initialize` `params.capabilities.extensions`. The adapter keeps only the entries that are JSON objects. A client's `{}` declares support; `[]` and other values are removed before the session is stored. `McpRequestContext::client_capabilities()->extensions` then reads the same on the handshake and on every later request of the session.
+
+On these versions, an empty object nested inside a settings object comes back as an empty array on later requests. Read legacy client settings leniently.
+
+A 2026-07-28 client declares extensions in each request's `_meta`, and the adapter reads them as sent.

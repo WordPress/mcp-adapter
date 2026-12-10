@@ -11,6 +11,8 @@ namespace WP\MCP\Servers;
 
 use WP\MCP\Abilities\McpAbilityExposure;
 use WP\MCP\Core\McpAdapter;
+use WP\MCP\Core\McpServer;
+use WP\MCP\Extensions\Contracts\McpExtensionInterface;
 use WP\MCP\Infrastructure\ErrorHandling\ErrorLogMcpErrorHandler;
 use WP\MCP\Infrastructure\Observability\NullMcpObservabilityHandler;
 use WP\MCP\Transport\HttpTransport;
@@ -58,6 +60,7 @@ class DefaultServerFactory {
 			),
 			'resources'              => $auto_discovered_resources,
 			'prompts'                => $auto_discovered_prompts,
+			'extensions'             => array(),
 		);
 
 		/**
@@ -84,6 +87,9 @@ class DefaultServerFactory {
 		 *     @type string[] $tools                  Tool ability names to expose.
 		 *     @type string[] $resources              Resource ability names to expose.
 		 *     @type string[] $prompts                Prompt ability names to expose.
+		 *     @type \WP\MCP\Extensions\Contracts\McpExtensionInterface[] $extensions
+		 *                                            Experimental. MCP protocol extensions to register on
+		 *                                            the server. Default empty. Since n.e.x.t.
 		 * }
 		 */
 		$config = apply_filters( 'mcp_adapter_default_server_config', $wordpress_defaults );
@@ -114,6 +120,11 @@ class DefaultServerFactory {
 		// Log error if server creation failed, but don't halt execution.
 		// This allows other servers to be registered even if default server fails.
 		if ( ! is_wp_error( $result ) ) {
+			$server = $adapter->get_server( $config['server_id'] );
+			if ( null !== $server && array() !== $config['extensions'] ) {
+				self::register_extensions( $server, $config['extensions'] );
+			}
+
 			return;
 		}
 
@@ -126,6 +137,58 @@ class DefaultServerFactory {
 			),
 			'0.5.0'
 		);
+	}
+
+	/**
+	 * Register the configured extensions on the default server.
+	 *
+	 * An invalid entry is reported with `_doing_it_wrong()` and skipped, so the
+	 * other extensions and the server still work.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param \WP\MCP\Core\McpServer $server     The default server.
+	 * @param mixed                  $extensions Configured extensions.
+	 */
+	private static function register_extensions( McpServer $server, $extensions ): void {
+		if ( ! is_array( $extensions ) ) {
+			_doing_it_wrong(
+				__METHOD__,
+				'MCP Adapter: The "extensions" key of the default server configuration must be an array.',
+				'n.e.x.t'
+			);
+			return;
+		}
+
+		foreach ( $extensions as $extension ) {
+			if ( ! $extension instanceof McpExtensionInterface ) {
+				_doing_it_wrong(
+					__METHOD__,
+					sprintf(
+						'MCP Adapter: Each "extensions" entry of the default server configuration must implement %s. Got %s.',
+						esc_html( McpExtensionInterface::class ),
+						esc_html( is_object( $extension ) ? get_class( $extension ) : gettype( $extension ) )
+					),
+					'n.e.x.t'
+				);
+				continue;
+			}
+
+			$result = $server->register_extension( $extension );
+			if ( ! is_wp_error( $result ) ) {
+				continue;
+			}
+
+			_doing_it_wrong(
+				__METHOD__,
+				sprintf(
+					'MCP Adapter: Failed to register an extension on the default server. Error: %s (Code: %s)',
+					esc_html( $result->get_error_message() ),
+					esc_html( (string) $result->get_error_code() )
+				),
+				'n.e.x.t'
+			);
+		}
 	}
 
 	/**
