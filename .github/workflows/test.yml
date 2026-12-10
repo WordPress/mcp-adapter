@@ -50,7 +50,7 @@ jobs:
       - name: Set up PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
         with:
-          php-version: '8.5'
+          php-version: '8.6'
           coverage: none
           tools: cs2pr
 
@@ -106,7 +106,7 @@ jobs:
       - name: Set up PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
         with:
-          php-version: '8.5'
+          php-version: '8.6'
           coverage: none
           tools: cs2pr
 
@@ -165,7 +165,7 @@ jobs:
       fail-fast: false
       matrix:
         php: ['8.5', '8.4', '8.3', '8.2', '8.1', '8.0', '7.4']
-        wp: [latest, trunk, '7.0', '6.9']
+        wp: [latest, trunk, '7.1', '7.0', '6.9']
         coverage: [false]
         include:
           - php: '8.5'
