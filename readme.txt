@@ -4,7 +4,7 @@ Tags:              mcp, ai, abilities-api, model-context-protocol
 Requires at least: 6.9
 Tested up to:      7.2
 Requires PHP:      7.4
-Stable tag:        0.7.2
+Stable tag:        0.7.3
 License:           GPL-2.0-or-later
 License URI:       https://spdx.org/licenses/GPL-2.0-or-later.html
 
@@ -64,6 +64,21 @@ On the [GitHub repository](https://github.com/WordPress/mcp-adapter/issues). Sec
 Plugin developers should depend on MCP Adapter by adding `Requires Plugins: mcp-adapter` to their plugin header. See the [README](https://github.com/WordPress/mcp-adapter#installation) for WP-CLI and wp-env options.
 
 == Changelog ==
+
+= 0.7.3 - 2026-12-10 =
+
+**Fixed**
+
+- The WP-CLI STDIO server (`wp mcp-adapter serve`) now flushes the runtime object cache before each message when supported, preventing stale data in long-running sessions.
+- Resource read responses now always serialize `contents` as a JSON array even when a resource callback returns sparse or associative array keys.
+
+**Changed**
+
+- WordPress core's `open_world` ability annotation now maps to MCP's `openWorldHint`, taking precedence over `openWorldHint` while falling back when `open_world` is `null`.
+- Tested compatibility up to WordPress 7.2.
+- The bundled Jetpack Autoloader is updated to 6.0.4.
+
+See [CHANGELOG.md](https://github.com/WordPress/mcp-adapter/blob/trunk/CHANGELOG.md) for the full list of changes.
 
 = 0.7.2 - 2026-11-19 =
 
