@@ -104,9 +104,9 @@ This is the same set the server advertises in `capabilities.extensions`. The res
 
 ## Changing the advertised capabilities
 
-The `mcp_adapter_server_capabilities` filter runs after the registered extensions are added. It can remove an extension's entry, which stops the server from offering it on that request. It can also add an entry for an identifier with no registered extension. That entry is only a declaration: the adapter serves nothing for it.
+The `mcp_adapter_server_capabilities` filter runs after the registered extensions are added. It can remove an extension's entry, which stops the server from offering it on that request. It cannot add back a registered extension that the server does not offer on that request, because the negotiated version is not in its list or its settings are null: that entry is removed with a warning. It can also add an entry for an identifier with no registered extension. That entry is only a declaration: the adapter serves nothing for it.
 
-An `extensions` entry that is not an object is removed with a warning.
+An `extensions` entry that is not an object is removed with a warning. An empty `extensions` map is sent as `{}`.
 
 Do not change `capabilities.extensions` in `mcp_adapter_initialize_response`. The adapter does not read that filter's output back, so the response would no longer match what the server offers.
 

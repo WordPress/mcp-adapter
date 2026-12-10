@@ -122,7 +122,9 @@ final class McpExtensionRegistry {
 			return $this->cached_capabilities;
 		}
 
-		$capabilities              = McpServerCapabilities::build( $this->server, $context, $this->settings_for( $context ) );
+		$settings                  = $this->settings_for( $context );
+		$withheld                  = array_values( array_diff( array_keys( $this->extensions ), array_keys( $settings ) ) );
+		$capabilities              = McpServerCapabilities::build( $this->server, $context, $settings, $withheld );
 		$this->cached_context      = $context;
 		$this->cached_capabilities = $capabilities;
 
@@ -132,9 +134,11 @@ final class McpExtensionRegistry {
 	/**
 	 * Get the registered extensions the server offers on one request.
 	 *
-	 * An extension is offered when its entry in the filtered
-	 * `capabilities.extensions` is an object. This is the same set the
-	 * capabilities advertise.
+	 * An extension is offered when it is defined for the negotiated protocol
+	 * version, its settings are not null, and its entry is still in the
+	 * filtered `capabilities.extensions`. The capabilities builder removes a
+	 * filter entry for any other registered extension, so this is the same set
+	 * the capabilities advertise.
 	 *
 	 * @param \WP\MCP\Core\McpRequestContext $context Exact request context.
 	 *
@@ -142,6 +146,7 @@ final class McpExtensionRegistry {
 	 */
 	public function offered( McpRequestContext $context ): array {
 		$advertised = $this->capabilities( $context )['extensions'] ?? array();
+		$advertised = $advertised instanceof \stdClass ? get_object_vars( $advertised ) : $advertised;
 		$offered    = array();
 		foreach ( array_keys( $this->extensions ) as $id ) {
 			if ( ! is_array( $advertised ) || ! isset( $advertised[ $id ] ) || ! $advertised[ $id ] instanceof \stdClass ) {

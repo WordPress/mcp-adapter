@@ -29,11 +29,12 @@ final class McpServerCapabilities {
 	 *
 	 * @param \WP\MCP\Core\McpServer         $server     The MCP server instance.
 	 * @param \WP\MCP\Core\McpRequestContext $context    Exact request context.
-	 * @param array<string, \stdClass>       $extensions Settings of the registered extensions defined for the negotiated protocol version.
+	 * @param array<string, \stdClass>       $extensions Settings of the registered extensions the server offers on this request.
+	 * @param list<string>                   $withheld   Identifiers of the registered extensions the server does not offer on this request.
 	 *
 	 * @return array<string, mixed> Logical `ServerCapabilities` data.
 	 */
-	public static function build( McpServer $server, McpRequestContext $context, array $extensions = array() ): array {
+	public static function build( McpServer $server, McpRequestContext $context, array $extensions = array(), array $withheld = array() ): array {
 		$capabilities = array(
 			'prompts'   => array( 'listChanged' => false ),
 			'resources' => array(
@@ -58,14 +59,18 @@ final class McpServerCapabilities {
 		 *
 		 * The extensions registered on the server are already in
 		 * `capabilities.extensions`. Removing the entry of a registered extension
-		 * stops the server from offering it on this request. An entry for an
-		 * identifier that no registered extension has is only a declaration: the
-		 * adapter serves nothing for it.
+		 * stops the server from offering it on this request. The filter cannot add
+		 * a registered extension that the server does not offer on this request,
+		 * because the negotiated version is not in its list or its settings are
+		 * null: that entry is removed with a warning. An entry for an identifier
+		 * that no registered extension has is only a declaration: the adapter
+		 * serves nothing for it.
 		 *
 		 * Give each extension or experimental entry an object value, such as
 		 * `new \stdClass()` or `(object) array( ... )`. An `extensions` entry that
 		 * is not an object, or whose key is not a string, is removed with a
-		 * warning, because a settings value must be a JSON object.
+		 * warning, because a settings value must be a JSON object. An empty
+		 * `extensions` map is sent as `{}`.
 		 *
 		 *     add_filter(
 		 *         'mcp_adapter_server_capabilities',
@@ -100,21 +105,24 @@ final class McpServerCapabilities {
 			return $capabilities;
 		}
 
-		return self::without_invalid_extensions( $server, $filtered );
+		return self::without_invalid_extensions( $server, $filtered, $withheld );
 	}
 
 	/**
-	 * Remove `extensions` entries that are not JSON objects keyed by a string.
+	 * Remove `extensions` entries that are not JSON objects keyed by a string,
+	 * and entries of registered extensions the server does not offer.
 	 *
 	 * The 2025-11-25 schema does not check `extensions` values, so the adapter
-	 * does, the same way on every revision.
+	 * does, the same way on every revision. An `extensions` map that the filter
+	 * returns empty, or that is empty after the removal, is sent as `{}`.
 	 *
 	 * @param \WP\MCP\Core\McpServer $server       The MCP server instance.
 	 * @param array<string, mixed>   $capabilities Filtered capabilities.
+	 * @param list<string>           $withheld     Identifiers of the registered extensions the server does not offer.
 	 *
-	 * @return array<string, mixed> Capabilities with only object `extensions` entries.
+	 * @return array<string, mixed> Capabilities with only valid, offered `extensions` entries.
 	 */
-	private static function without_invalid_extensions( McpServer $server, array $capabilities ): array {
+	private static function without_invalid_extensions( McpServer $server, array $capabilities, array $withheld ): array {
 		if ( ! array_key_exists( 'extensions', $capabilities ) ) {
 			return $capabilities;
 		}
@@ -123,31 +131,36 @@ final class McpServerCapabilities {
 		$entries = $value instanceof \stdClass ? get_object_vars( $value ) : ( is_array( $value ) ? $value : null );
 		if ( null === $entries ) {
 			unset( $capabilities['extensions'] );
-			self::log_removed( $server, array( '(extensions)' ) );
+			self::log_removed( $server, 'Removed capabilities.extensions, which is not an object', array( '(extensions)' ) );
 
 			return $capabilities;
 		}
 
-		$valid   = array();
-		$removed = array();
+		$valid       = array();
+		$removed     = array();
+		$not_offered = array();
 		foreach ( $entries as $id => $settings ) {
-			if ( is_string( $id ) && $settings instanceof \stdClass ) {
-				$valid[ $id ] = $settings;
+			if ( ! is_string( $id ) || ! $settings instanceof \stdClass ) {
+				$removed[] = (string) $id;
+				continue;
+			}
+			if ( in_array( $id, $withheld, true ) ) {
+				$not_offered[] = $id;
 				continue;
 			}
 
-			$removed[] = (string) $id;
+			$valid[ $id ] = $settings;
 		}
 
 		if ( array() !== $removed ) {
-			self::log_removed( $server, $removed );
+			self::log_removed( $server, 'Removed capabilities.extensions entries that are not objects keyed by an extension identifier', $removed );
+		}
+		if ( array() !== $not_offered ) {
+			self::log_removed( $server, 'Removed capabilities.extensions entries of registered extensions the server does not offer on this request', $not_offered );
 		}
 		// Assign in place so the key keeps the position the filter gave it.
-		if ( array() !== $valid ) {
-			$capabilities['extensions'] = $valid;
-		} else {
-			unset( $capabilities['extensions'] );
-		}
+		// An empty map stays an object, so it is sent as `{}`, not `[]`.
+		$capabilities['extensions'] = array() !== $valid ? $valid : new \stdClass();
 
 		return $capabilities;
 	}
@@ -156,11 +169,12 @@ final class McpServerCapabilities {
 	 * Log removed `extensions` entries.
 	 *
 	 * @param \WP\MCP\Core\McpServer $server  The MCP server instance.
+	 * @param string                 $message Log message.
 	 * @param list<string>           $removed Removed entry keys.
 	 */
-	private static function log_removed( McpServer $server, array $removed ): void {
+	private static function log_removed( McpServer $server, string $message, array $removed ): void {
 		$server->get_error_handler()->log(
-			'Removed capabilities.extensions entries that are not objects keyed by an extension identifier',
+			$message,
 			array(
 				'filter'  => 'mcp_adapter_server_capabilities',
 				'removed' => $removed,

@@ -525,10 +525,11 @@ final class McpWireOrchestrator {
 	 * Rebuild each legacy client extension declaration as an object.
 	 *
 	 * Legacy parameters are associative, so a declared `{}` arrives as an empty
-	 * array. Every entry left after {@see without_invalid_extension_declarations()}
-	 * was a JSON object, so each empty array is rebuilt as an empty object. Any
-	 * other value, which only a session stored by an older version can hold, is
-	 * removed.
+	 * array, and settings such as `{"0":"a","1":"b"}` arrive as a list. Every
+	 * entry left after {@see without_invalid_extension_declarations()} was a JSON
+	 * object, so each array entry is rebuilt as an object. Nested values keep
+	 * their associative form. Any other value, which only a session stored by an
+	 * older version can hold, is removed.
 	 *
 	 * @since n.e.x.t
 	 *
@@ -549,8 +550,8 @@ final class McpWireOrchestrator {
 			if ( $settings instanceof \stdClass ) {
 				continue;
 			}
-			if ( array() === $settings ) {
-				$extensions->{$id} = new \stdClass();
+			if ( is_array( $settings ) ) {
+				$extensions->{$id} = (object) $settings;
 				continue;
 			}
 

@@ -9,7 +9,7 @@ All notable changes to this project will be documented in this file, per [the Ke
 
 ### Changed
 - A legacy `initialize` request keeps only the `capabilities.extensions` entries that are JSON objects. Other entries, such as `[]`, are removed before the session is stored, so a client's `{}` reads as a declaration and `[]` does not, on the handshake and on every later request of the session.
-- `capabilities.extensions` entries returned by `mcp_adapter_server_capabilities` that are not objects are removed with a warning on every revision.
+- `capabilities.extensions` entries returned by `mcp_adapter_server_capabilities` that are not objects are removed with a warning on every revision. So is an entry the filter adds for a registered extension that the server does not offer on that request. An empty `extensions` map from the filter is sent as `{}`.
 
 ## [0.7.3] - 2026-12-10
 

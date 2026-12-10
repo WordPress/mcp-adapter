@@ -96,6 +96,78 @@ final class McpExtensionsTest extends TestCase {
 		$this->assertSame( 1, $kept->settings_calls );
 	}
 
+	/** The filter cannot offer a registered extension that its protocol versions or null settings withhold. */
+	public function test_filter_cannot_offer_a_withheld_registered_extension(): void {
+		$this->server->register_extension( new TestExtension( 'com.example/modern', array( Schemas::V2026_07_28 ) ) );
+		$this->server->register_extension(
+			new TestExtension(
+				'com.example/off',
+				array( Schemas::V2026_07_28, Schemas::V2025_11_25 ),
+				static function () {
+					return null;
+				}
+			)
+		);
+
+		$filter = static function ( array $capabilities ): array {
+			$capabilities['extensions']['com.example/modern']   = new \stdClass();
+			$capabilities['extensions']['com.example/off']      = new \stdClass();
+			$capabilities['extensions']['com.example/declared'] = new \stdClass();
+
+			return $capabilities;
+		};
+		add_filter( 'mcp_adapter_server_capabilities', $filter );
+		try {
+			$legacy_wire    = $this->wire_capabilities( $this->initialize( Schemas::V2025_11_25 ) );
+			$legacy_offered = $this->server->offered_extensions( $this->request_context( $this->server, Schemas::V2025_11_25 ) );
+			$modern         = $this->request_context( $this->server, Schemas::V2026_07_28 );
+			$modern_offered = $this->server->offered_extensions( $modern );
+			$modern_caps    = $this->server->get_server_capabilities( $modern );
+		} finally {
+			remove_filter( 'mcp_adapter_server_capabilities', $filter );
+		}
+
+		$defaults = '"prompts":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false},"tools":{"listChanged":false}';
+		$this->assertSame( '{' . $defaults . ',"extensions":{"com.example/declared":{}}}', $legacy_wire );
+		$this->assertSame( array(), $legacy_offered );
+		$this->assertSame( array( 'com.example/modern' ), array_keys( $modern_offered ) );
+		$this->assertSame( '{"com.example/modern":{},"com.example/declared":{}}', wp_json_encode( $modern_caps['extensions'], JSON_UNESCAPED_SLASHES ) );
+	}
+
+	/**
+	 * An empty `extensions` map from the filter is kept as `{}` on both revisions.
+	 *
+	 * @dataProvider empty_extensions_provider
+	 *
+	 * @param mixed $empty Empty extensions value the filter returns.
+	 */
+	public function test_filter_empty_extensions_map_is_kept( $empty ): void {
+		$filter = static function ( array $capabilities ) use ( $empty ): array {
+			$capabilities['extensions'] = $empty;
+
+			return $capabilities;
+		};
+		add_filter( 'mcp_adapter_server_capabilities', $filter );
+		try {
+			$legacy = $this->wire_capabilities( $this->initialize( Schemas::V2025_11_25 ) );
+			$modern = $this->wire_capabilities( $this->discover() );
+		} finally {
+			remove_filter( 'mcp_adapter_server_capabilities', $filter );
+		}
+
+		$expected = '{"prompts":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false},"tools":{"listChanged":false},"extensions":{}}';
+		$this->assertSame( $expected, $legacy );
+		$this->assertSame( $expected, $modern );
+	}
+
+	/** @return array<string, array{0: mixed}> */
+	public static function empty_extensions_provider(): array {
+		return array(
+			'object' => array( new \stdClass() ),
+			'array'  => array( array() ),
+		);
+	}
+
 	/**
 	 * An invalid extension is refused, records the failure, and adds nothing.
 	 *
@@ -183,7 +255,7 @@ final class McpExtensionsTest extends TestCase {
 			)
 		);
 		$raw = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25",'
-			. '"capabilities":{"extensions":{"com.example/object":{},"com.example/list":[],"com.example/settings":{"mimeTypes":["text/html"]},"com.example/scalar":true}},'
+			. '"capabilities":{"extensions":{"com.example/object":{},"com.example/list":[],"com.example/settings":{"mimeTypes":["text/html"]},"com.example/scalar":true,"com.example/numeric":{"0":"enabled","1":"disabled"}}},'
 			. '"clientInfo":{"name":"legacy","version":"1"}}}';
 
 		$initialize = $this->http_post_raw( $raw );
@@ -195,6 +267,7 @@ final class McpExtensionsTest extends TestCase {
 			array(
 				'com.example/object'   => array(),
 				'com.example/settings' => array( 'mimeTypes' => array( 'text/html' ) ),
+				'com.example/numeric'  => array( 'enabled', 'disabled' ),
 			),
 			$stored['capabilities']['extensions']
 		);
@@ -203,7 +276,7 @@ final class McpExtensionsTest extends TestCase {
 		$later        = $orchestrator->process( $orchestrator->decode( '{"jsonrpc":"2.0","id":2,"method":"ping"}' ), 'HTTP', array(), $stored );
 		$this->assertInstanceOf( McpRequestContext::class, $later['context'] );
 
-		$expected = '{"com.example/object":{},"com.example/settings":{"mimeTypes":["text/html"]}}';
+		$expected = '{"com.example/object":{},"com.example/settings":{"mimeTypes":["text/html"]},"com.example/numeric":{"0":"enabled","1":"disabled"}}';
 		$this->assertSame( array( $expected ), $seen );
 		$this->assertSame( $expected, wp_json_encode( $later['context']->client_capabilities()->extensions, JSON_UNESCAPED_SLASHES ) );
 	}
