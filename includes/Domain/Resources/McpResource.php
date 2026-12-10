@@ -255,9 +255,8 @@ final class McpResource implements McpComponentInterface {
 		// resources/read params are protocol-level, so the ability gets no input.
 		if ( null !== $this->ability ) {
 			$ability = $this->ability;
-			$args    = AbilityArgumentNormalizer::normalize( $ability, null );
 
-			return self::guard( 'mcp_execution_failed', static fn() => $ability->execute( $args ) );
+			return self::guard( 'mcp_execution_failed', static fn() => self::execute_ability( $ability ) );
 		}
 
 		if ( null !== $this->handler ) {
@@ -267,6 +266,39 @@ final class McpResource implements McpComponentInterface {
 		}
 
 		return new WP_Error( 'mcp_resource_no_handler', 'No resource execution strategy configured.' );
+	}
+
+	/**
+	 * Execute an ability-backed resource without supplying any input.
+	 *
+	 * From WordPress 7.1 core runs the `wp_ability_normalize_input` filter inside
+	 * `execute()`, so omitted input has to reach it as null. The empty array an
+	 * object schema needs to validate is applied after that filter, only if the
+	 * input is still null; earlier versions simply receive the normalized value.
+	 *
+	 * @param \WP_Ability $ability The ability backing the resource.
+	 *
+	 * @return mixed
+	 */
+	private static function execute_ability( \WP_Ability $ability ) {
+		$fallback = AbilityArgumentNormalizer::normalize( $ability, null );
+
+		if ( null === $fallback || version_compare( (string) preg_replace( '/-.*$/', '', get_bloginfo( 'version' ) ), '7.1', '<' ) ) {
+			return $ability->execute( $fallback );
+		}
+
+		$ability_name = $ability->get_name();
+		$apply        = static function ( $input, $name ) use ( $ability_name, $fallback ) {
+			return null === $input && $name === $ability_name ? $fallback : $input;
+		};
+
+		add_filter( 'wp_ability_normalize_input', $apply, PHP_INT_MAX, 2 );
+
+		try {
+			return $ability->execute( null );
+		} finally {
+			remove_filter( 'wp_ability_normalize_input', $apply, PHP_INT_MAX );
+		}
 	}
 
 	/**

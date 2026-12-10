@@ -117,6 +117,58 @@ final class ComponentCompatibilityTest extends TestCase {
 		}
 	}
 
+	/** Core 7.1+ lets wp_ability_normalize_input fill input that was omitted (null). */
+	public function test_ability_backed_resource_lets_normalize_input_filter_fill_omitted_input(): void {
+		if ( version_compare( (string) preg_replace( '/-.*$/', '', get_bloginfo( 'version' ) ), '7.1', '<' ) ) {
+			$this->markTestSkipped( 'Requires the wp_ability_normalize_input filter (WordPress 7.1+).' );
+		}
+
+		$this->register_ability_in_hook(
+			'test/resource-filtered-input',
+			array(
+				'label'               => 'Resource Filtered Input',
+				'description'         => 'Ability-backed resource whose input is filled by a filter',
+				'category'            => 'test',
+				'input_schema'        => array(
+					'type'       => 'object',
+					'properties' => array( 'mode' => array( 'type' => 'string' ) ),
+					'required'   => array( 'mode' ),
+				),
+				'execute_callback'    => static function ( $input = null ) {
+					return is_array( $input ) && isset( $input['mode'] ) ? $input['mode'] : 'unexpected input';
+				},
+				'permission_callback' => '__return_true',
+				'meta'                => array(
+					'mcp' => array(
+						'public' => true,
+						'type'   => 'resource',
+						'uri'    => 'WordPress://local/resource-filtered-input',
+					),
+				),
+			)
+		);
+
+		$filled_input = static function ( $input, $ability_name ) {
+			return null === $input && 'test/resource-filtered-input' === $ability_name ? array( 'mode' => 'filled' ) : $input;
+		};
+		add_filter( 'wp_ability_normalize_input', $filled_input, 10, 2 );
+
+		try {
+			$ability = wp_get_ability( 'test/resource-filtered-input' );
+			$this->assertNotNull( $ability );
+
+			$mcp_resource = McpResource::fromAbility( $ability );
+			$this->assertNotWPError( $mcp_resource );
+
+			$result = $mcp_resource->execute( array( 'uri' => 'WordPress://local/resource-filtered-input' ) );
+			$this->assertNotWPError( $result );
+			$this->assertSame( 'filled', $result );
+		} finally {
+			remove_filter( 'wp_ability_normalize_input', $filled_input, 10 );
+			wp_unregister_ability( 'test/resource-filtered-input' );
+		}
+	}
+
 
 	/** All converters reject malformed adapter metadata before indexing it. */
 	public function test_ability_mcp_meta_must_be_an_array(): void {
