@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file, per [the Keep a Changelog standard](http://keepachangelog.com/), and will adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.3] - 2026-12-10
+
+### Changed
+- Core's `meta.annotations.open_world` ability annotation now maps to MCP `openWorldHint`, taking precedence over `meta.annotations.openWorldHint` while `null` falls back to `openWorldHint` ([#464](https://github.com/WordPress/mcp-adapter/issues/464), [#480](https://github.com/WordPress/mcp-adapter/pull/480)).
+- Jetpack Autoloader, which ships in the plugin ZIP, is updated from 6.0.3 to 6.0.4 ([#466](https://github.com/WordPress/mcp-adapter/pull/466)).
+- Tested compatibility up to WordPress 7.2 ([#484](https://github.com/WordPress/mcp-adapter/pull/484)).
+- Documented when `McpAdapter::get_servers()` is populated and how external plugins should inspect registered servers ([#180](https://github.com/WordPress/mcp-adapter/issues/180), [#420](https://github.com/WordPress/mcp-adapter/pull/420)).
+
+### Fixed
+- The STDIO bridge (`wp mcp-adapter serve`) now flushes the in-memory runtime object cache before each message when the cache drop-in supports `flush_runtime`, so long-lived sessions do not serve stale data changed by other processes ([#409](https://github.com/WordPress/mcp-adapter/issues/409), [#413](https://github.com/WordPress/mcp-adapter/pull/413)).
+- `resources/read` now reindexes converted resource content arrays with `array_values()`, preventing callbacks that return sparse or associative keys from serializing `contents` as a JSON object instead of a JSON array ([#113](https://github.com/WordPress/mcp-adapter/issues/113), [#425](https://github.com/WordPress/mcp-adapter/pull/425)).
+
+### Developer
+- Updated integration test assertions for WordPress 7.2/trunk ability output validation error messages ([#485](https://github.com/WordPress/mcp-adapter/pull/485)).
+- Expanded CI testing to include WordPress 7.1 and WordPress 7.2, and moved lint, plugin check, and release build workflows to PHP 8.6 ([#484](https://github.com/WordPress/mcp-adapter/pull/484)).
+- Updated Composer and npm development dependencies (including WordPress 7.2 stubs, PHPStan 2.4.0, PHPUnit 9.6.39, `@wordpress/scripts` 37.0.0, `@wordpress/prettier-config` 5.0.0) and GitHub Actions (`actions/dependency-review-action`, `softprops/action-gh-release`) ([#465](https://github.com/WordPress/mcp-adapter/pull/465), [#468](https://github.com/WordPress/mcp-adapter/pull/468), [#469](https://github.com/WordPress/mcp-adapter/pull/469), [#472](https://github.com/WordPress/mcp-adapter/pull/472), [#474](https://github.com/WordPress/mcp-adapter/pull/474), [#475](https://github.com/WordPress/mcp-adapter/pull/475), [#476](https://github.com/WordPress/mcp-adapter/pull/476), [#477](https://github.com/WordPress/mcp-adapter/pull/477), [#478](https://github.com/WordPress/mcp-adapter/pull/478), [#479](https://github.com/WordPress/mcp-adapter/pull/479), [#483](https://github.com/WordPress/mcp-adapter/pull/483)).
+
 ## [0.7.2] - 2026-11-19
 
 ### Changed
