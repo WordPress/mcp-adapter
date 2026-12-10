@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace WP\MCP\Transport\Infrastructure;
 
 use WP\MCP\Core\McpRequestContext;
+use WP\MCP\Core\McpServerCapabilities;
 use WP\MCP\Core\McpVersionNegotiator;
 use WP\MCP\Infrastructure\ErrorHandling\McpErrorFactory;
 use WP\MCP\Infrastructure\Observability\ErrorLogMcpObservabilityHandler;
@@ -82,7 +83,7 @@ class RequestRouter {
 		try {
 			// Discovery has never passed through the overridable logical router.
 			$result     = $request instanceof DiscoverRequest
-				? $this->create_discover_data()
+				? $this->create_discover_data( $request_context )
 				: $this->route_request( $request, $request_context, $transport_name );
 			$projecting = true;
 			$result     = $complete( $result );
@@ -316,16 +317,16 @@ class RequestRouter {
 	/**
 	 * Build logical discovery data from server configuration.
 	 *
+	 * @since n.e.x.t Takes the request context to build the server capabilities.
+	 *
+	 * @param \WP\MCP\Core\McpRequestContext $request_context Exact request context.
+	 *
 	 * @return array<string, mixed> Supported revisions, capabilities, and server instructions.
 	 */
-	private function create_discover_data(): array {
+	private function create_discover_data( McpRequestContext $request_context ): array {
 		return array(
 			'supportedVersions' => McpVersionNegotiator::SUPPORTED_PROTOCOL_VERSIONS,
-			'capabilities'      => array(
-				'prompts'   => array( 'listChanged' => false ),
-				'resources' => array( 'listChanged' => false ),
-				'tools'     => array( 'listChanged' => false ),
-			),
+			'capabilities'      => McpServerCapabilities::for_request( $this->context->mcp_server, $request_context ),
 			'instructions'      => $this->context->mcp_server->get_server_description(),
 		);
 	}

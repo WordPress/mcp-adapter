@@ -10,6 +10,8 @@ declare( strict_types=1 );
 namespace WP\MCP\Tests\Integration;
 
 use WP\MCP\Cli\StdioServerBridge;
+use WP\MCP\Core\McpRequestContext;
+use WP\MCP\Core\McpServer;
 use WP\MCP\Core\McpVersionNegotiator;
 use WP\MCP\Domain\Resources\McpResource;
 use WP\MCP\Domain\Tools\McpInputRequired;
@@ -1649,25 +1651,75 @@ final class DualRevisionWireCorpusTest extends TestCase {
 		return $cases;
 	}
 
-	/** Server capability containers serialize as JSON objects in initialize and server/discover. */
+	/** initialize and server/discover advertise the same capabilities, serialized as JSON objects. */
 	public function test_http_capability_objects_serialize_as_json_objects(): void {
 		$initialize = $this->http_post( $this->initialize_payload( 80, Schemas::V2025_11_25 ) );
 		$discover   = $this->http_request_2026_07_28( 'server/discover', 81, array() );
 		$this->assertSame( 200, $initialize['status'] );
 		$this->assertSame( 200, $discover['status'] );
 
-		foreach ( array( $initialize['json'], $discover['json'] ) as $json ) {
-			$decoded      = json_decode( $json, false, 512, JSON_THROW_ON_ERROR );
-			$capabilities = $decoded->result->capabilities;
-			$this->assertInstanceOf( \stdClass::class, $capabilities );
-			foreach ( array( 'prompts', 'resources', 'tools' ) as $capability ) {
-				$this->assertInstanceOf( \stdClass::class, $capabilities->{$capability}, $capability );
-				$this->assertFalse( $capabilities->{$capability}->listChanged, $capability );
-			}
+		$expected = '{"prompts":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false},"tools":{"listChanged":false}}';
+		$this->assertSame( $expected, $this->wire_capabilities( $initialize['json'] ) );
+		$this->assertSame( $expected, $this->wire_capabilities( $discover['json'] ) );
+	}
+
+	/**
+	 * mcp_adapter_server_capabilities reaches initialize and server/discover with the negotiated revision.
+	 *
+	 * @dataProvider server_capabilities_filter_provider
+	 *
+	 * @param callable $filter   Filter callback.
+	 * @param string   $expected Expected capabilities JSON; %s is the negotiated revision.
+	 */
+	public function test_http_server_capabilities_filter_applies_to_every_revision( callable $filter, string $expected ): void {
+		add_filter( 'mcp_adapter_server_capabilities', $filter, 10, 3 );
+		try {
+			$responses = array(
+				Schemas::V2025_11_25 => $this->http_post( $this->initialize_payload( 82, Schemas::V2025_11_25 ) ),
+				'2025-06-18'         => $this->http_post( $this->initialize_payload( 83, '2025-06-18' ) ),
+				Schemas::V2026_07_28 => $this->http_request_2026_07_28( 'server/discover', 84, array() ),
+			);
+		} finally {
+			remove_filter( 'mcp_adapter_server_capabilities', $filter, 10 );
 		}
 
-		$initialize_capabilities = json_decode( $initialize['json'], false, 512, JSON_THROW_ON_ERROR )->result->capabilities;
-		$this->assertFalse( $initialize_capabilities->resources->subscribe );
+		foreach ( $responses as $revision => $response ) {
+			$this->assertSame( 200, $response['status'], $revision );
+			$this->assertSame( sprintf( $expected, $revision ), $this->wire_capabilities( $response['json'] ), $revision );
+		}
+	}
+
+	/**
+	 * Filters for the server capabilities wire test.
+	 *
+	 * @return array<string, array{0: callable, 1: string}>
+	 */
+	public static function server_capabilities_filter_provider(): array {
+		return array(
+			'adds an extension, removes prompts' => array(
+				static function ( array $capabilities, McpServer $server, McpRequestContext $context ): array {
+					unset( $server, $capabilities['prompts'] );
+					$capabilities['extensions'] = array(
+						'com.example/probe' => (object) array( 'revision' => $context->protocol_version() ),
+					);
+					return $capabilities;
+				},
+				'{"resources":{"subscribe":false,"listChanged":false},"tools":{"listChanged":false},"extensions":{"com.example/probe":{"revision":"%s"}}}',
+			),
+			'non-array return keeps defaults'    => array(
+				static function () {
+					return null;
+				},
+				'{"prompts":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false},"tools":{"listChanged":false}}',
+			),
+		);
+	}
+
+	/** Re-encode the capabilities of one wire response, keeping JSON objects and slashes as sent. */
+	private function wire_capabilities( string $json ): string {
+		$decoded = json_decode( $json, false, 512, JSON_THROW_ON_ERROR );
+
+		return (string) wp_json_encode( $decoded->result->capabilities, JSON_UNESCAPED_SLASHES );
 	}
 
 	/** Ability callback exceptions become isError tool results and internal protocol errors on both revisions. */
