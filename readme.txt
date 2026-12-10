@@ -184,9 +184,6 @@ For older releases, see [CHANGELOG.md](https://github.com/WordPress/mcp-adapter/
 
 == Upgrade Notice ==
 
-= 0.7.3 =
-Tested up to WordPress 7.2, maps the core open_world annotation to MCP openWorldHint, flushes the runtime object cache between STDIO messages, and fixes resource list serialization. No action is required.
-
 = 0.7.2 =
 Fixes HTTP 400 errors for clients that omit the MCP-Protocol-Version header. Ability input is now validated before permission checks; see the [compatibility notes](https://github.com/WordPress/mcp-adapter/blob/trunk/docs/migration/ability-input-preparation.md).
 
