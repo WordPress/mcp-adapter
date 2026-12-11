@@ -64,7 +64,7 @@ Custom HTTP transports should delegate to `HttpRequestHandler`. Other transports
 
 When an ability callback, a direct handler, a prompt builder, or a permission callback throws, the client receives the fixed text `The callback threw an exception.` The error keeps its usual form: a tool execution failure with `isError: true` for a tool, and a JSON-RPC error for a resource or a prompt. This applies on every supported WordPress version, including the versions where WordPress catches the exception itself and returns an `ability_callback_exception` error.
 
-The exception text is written for the site's developers, so it goes to the configured error handler as `exception_message` in the error data. For an ability run through `mcp-adapter/execute-ability`, it goes to the PHP error log.
+The exception text is written for the site's developers, so it goes to the server's configured error handler as `exception_message` in the error data. When `mcp-adapter/execute-ability` is called directly outside an MCP server, it falls back to the PHP error log.
 
 To give the client a message, return a `WP_Error` from the callback. Its message is returned to the client unchanged.
 

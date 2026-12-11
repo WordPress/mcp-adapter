@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace WP\MCP\Handlers\Tools;
 
+use WP\MCP\Abilities\ExecuteAbilityAbility;
 use WP\MCP\Core\McpRequestContext;
 use WP\MCP\Core\McpServer;
 use WP\MCP\Domain\Tools\McpInputRequired;
@@ -186,7 +187,10 @@ class ToolsHandler {
 				return $this->create_error_result( $args->get_error_message() );
 			}
 
-			$result = $mcp_tool->execute( $args, $call_context );
+			$result = ExecuteAbilityAbility::with_error_handler(
+				$this->mcp->get_error_handler(),
+				static fn() => $mcp_tool->execute( $args, $call_context )
+			);
 
 			/**
 			 * Filters the tool execution result before response assembly.

@@ -12,6 +12,7 @@ namespace WP\MCP\Abilities;
 use WP\MCP\Domain\Utils\AbilityArgumentNormalizer;
 use WP\MCP\Domain\Utils\AbilityPermissionChecker;
 use WP\MCP\Domain\Utils\ThrowableGuardTrait;
+use WP\MCP\Infrastructure\ErrorHandling\Contracts\McpErrorHandlerInterface;
 use WP\MCP\Infrastructure\ErrorHandling\ErrorLogMcpErrorHandler;
 use WP_Error;
 
@@ -32,6 +33,35 @@ use WP_Error;
 final class ExecuteAbilityAbility {
 	use McpAbilityHelperTrait;
 	use ThrowableGuardTrait;
+
+	/**
+	 * Active server error handlers for scoped execute-ability calls.
+	 *
+	 * @var list<\WP\MCP\Infrastructure\ErrorHandling\Contracts\McpErrorHandlerInterface>
+	 */
+	private static array $error_handlers = array();
+
+	/**
+	 * Run a callback with a server error handler scoped for ability execution logging.
+	 *
+	 * @internal
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @template T
+	 * @param \WP\MCP\Infrastructure\ErrorHandling\Contracts\McpErrorHandlerInterface $error_handler Server error handler.
+	 * @param callable(): T                                                           $callback      Callback to run.
+	 * @return T
+	 */
+	public static function with_error_handler( McpErrorHandlerInterface $error_handler, callable $callback ) {
+		self::$error_handlers[] = $error_handler;
+
+		try {
+			return $callback();
+		} finally {
+			array_pop( self::$error_handlers );
+		}
+	}
 
 	/**
 	 * Register the ability.
@@ -136,12 +166,7 @@ final class ExecuteAbilityAbility {
 		if ( is_wp_error( $result ) ) {
 			$error_data = $result->get_error_data();
 			if ( is_array( $error_data ) && isset( $error_data['exception_message'] ) ) {
-				// The result array has no place for the exception text, and a static ability
-				// callback cannot reach the calling server's error handler.
-				( new ErrorLogMcpErrorHandler() )->log(
-					'Ability execution threw an exception',
-					array( 'ability_name' => $ability_name ) + $error_data
-				);
+				self::log_exception( $ability_name, $error_data );
 			}
 
 			return array(
@@ -237,5 +262,32 @@ final class ExecuteAbilityAbility {
 		}
 
 		return true;
+	}
+
+	/**
+	 * Log an exception raised by an executed ability.
+	 *
+	 * Uses the calling server's error handler when invoked through an MCP server,
+	 * and falls back to the default error-log handler for direct ability calls.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param string               $ability_name Executed ability name.
+	 * @param array<string, mixed> $error_data   Error data captured by the guard.
+	 */
+	private static function log_exception( string $ability_name, array $error_data ): void {
+		$error_handler = array() !== self::$error_handlers
+			? end( self::$error_handlers )
+			: new ErrorLogMcpErrorHandler();
+
+		try {
+			$error_handler->log(
+				'Ability execution threw an exception',
+				array( 'ability_name' => $ability_name ) + $error_data
+			);
+		} catch ( \Throwable $logging_error ) {
+			// Keep the tool error response intact if the configured logger fails.
+			return;
+		}
 	}
 }

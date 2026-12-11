@@ -10,7 +10,10 @@ declare( strict_types=1 );
 namespace WP\MCP\Tests\Unit\Abilities;
 
 use WP\MCP\Abilities\ExecuteAbilityAbility;
+use WP\MCP\Handlers\Tools\ToolsHandler;
+use WP\MCP\Tests\Fixtures\DummyErrorHandler;
 use WP\MCP\Tests\TestCase;
+use WP\McpSchema\Record\CallToolRequest;
 use WP_Error;
 
 /**
@@ -390,6 +393,58 @@ final class ExecuteAbilityAbilityTest extends TestCase {
 
 		// Clean up
 		wp_unregister_ability( 'test/exception-execution' );
+	}
+
+	public function test_execute_through_server_logs_exception_to_server_error_handler(): void {
+		$this->register_ability_in_hook(
+			'test/server-exception-execution',
+			array(
+				'label'               => 'Server Exception Execution Test',
+				'description'         => 'Throws exception to verify server error handler logging',
+				'category'            => 'test',
+				'execute_callback'    => static function () {
+					throw new \RuntimeException( 'Server logged boom' );
+				},
+				'permission_callback' => '__return_true',
+				'meta'                => array(
+					'mcp' => array(
+						'public' => true,
+					),
+				),
+			)
+		);
+
+		try {
+			DummyErrorHandler::reset();
+			$server  = $this->makeServer( array( 'mcp-adapter/execute-ability' ) );
+			$handler = new ToolsHandler( $server );
+			$request = $this->schema()->fromArray(
+				CallToolRequest::class,
+				array(
+					'jsonrpc' => '2.0',
+					'id'      => 11,
+					'method'  => 'tools/call',
+					'params'  => array(
+						'name'      => 'mcp-adapter-execute-ability',
+						'arguments' => array(
+							'ability_name' => 'test/server-exception-execution',
+							'parameters'   => array(),
+						),
+					),
+				)
+			);
+
+			$response = $handler->call_tool( $request, $this->request_context( $server ) );
+
+			$this->assertTrue( $response['isError'] );
+			$this->assertSame( 'The callback threw an exception.', $response['content'][0]['text'] );
+			$this->assertCount( 1, DummyErrorHandler::$logs );
+			$this->assertSame( 'Ability execution threw an exception', DummyErrorHandler::$logs[0]['message'] );
+			$this->assertSame( 'test/server-exception-execution', DummyErrorHandler::$logs[0]['context']['ability_name'] );
+			$this->assertStringContainsString( 'Server logged boom', DummyErrorHandler::$logs[0]['context']['exception_message'] );
+		} finally {
+			wp_unregister_ability( 'test/server-exception-execution' );
+		}
 	}
 
 	public function test_ability_has_correct_schema(): void {
