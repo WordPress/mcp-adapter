@@ -149,7 +149,10 @@ final class ComponentCompatibilityTest extends TestCase {
 		);
 
 		$filled_input = static function ( $input, $ability_name ) {
-			return null === $input && 'test/resource-filtered-input' === $ability_name ? array( 'mode' => 'filled' ) : $input;
+			// Core 7.1 hands the filter null for omitted input; newer trunk already turns it into an empty array first.
+			$omitted = null === $input || array() === $input;
+
+			return $omitted && 'test/resource-filtered-input' === $ability_name ? array( 'mode' => 'filled' ) : $input;
 		};
 		add_filter( 'wp_ability_normalize_input', $filled_input, 10, 2 );
 
