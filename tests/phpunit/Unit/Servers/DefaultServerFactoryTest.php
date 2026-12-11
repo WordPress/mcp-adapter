@@ -8,7 +8,9 @@ use WP\MCP\Core\McpAdapter;
 use WP\MCP\Infrastructure\ErrorHandling\ErrorLogMcpErrorHandler;
 use WP\MCP\Infrastructure\Observability\NullMcpObservabilityHandler;
 use WP\MCP\Servers\DefaultServerFactory;
+use WP\MCP\Tests\Fixtures\TestExtension;
 use WP\MCP\Tests\TestCase;
+use WP\McpSchema\Schemas;
 
 final class DefaultServerFactoryTest extends TestCase {
 
@@ -63,6 +65,32 @@ final class DefaultServerFactoryTest extends TestCase {
 		$server = $this->adapter->get_server( 'mcp-adapter-default-server' );
 		$this->assertNotNull( $server );
 		$this->assertSame( 'mcp-adapter-default-server', $server->get_server_id() );
+	}
+
+	public function test_create_registers_configured_extensions(): void {
+		$this->setExpectedIncorrectUsage( 'WP\\MCP\\Servers\\DefaultServerFactory::register_extensions' );
+		add_filter(
+			'mcp_adapter_default_server_config',
+			static function ( array $config ): array {
+				$config['extensions'] = array(
+					new TestExtension( 'com.example/configured', array( Schemas::V2026_07_28 ) ),
+					new TestExtension( 'not-an-identifier', array( Schemas::V2026_07_28 ) ),
+				);
+				return $config;
+			}
+		);
+
+		global $wp_current_filter;
+		$wp_current_filter[] = 'mcp_adapter_init';
+		DefaultServerFactory::create();
+		array_pop( $wp_current_filter );
+
+		$server = $this->adapter->get_server( 'mcp-adapter-default-server' );
+		$this->assertNotNull( $server );
+		$this->assertSame(
+			array( 'com.example/configured' ),
+			array_keys( $server->offered_extensions( $this->request_context( $server, Schemas::V2026_07_28 ) ) )
+		);
 	}
 
 	public function test_create_discovers_resources_from_abilities(): void {

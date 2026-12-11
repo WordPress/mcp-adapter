@@ -11,6 +11,7 @@ namespace WP\MCP\Transport\Infrastructure;
 
 use WP\MCP\Core\McpRequestContext;
 use WP\MCP\Core\McpVersionNegotiator;
+use WP\MCP\Extensions\McpExtensionError;
 use WP\MCP\Infrastructure\ErrorHandling\McpErrorFactory;
 use WP\MCP\Infrastructure\Observability\ErrorLogMcpObservabilityHandler;
 use WP\MCP\Infrastructure\Observability\FailureReason;
@@ -19,12 +20,14 @@ use WP\McpSchema\Record\CallToolRequest;
 use WP\McpSchema\Record\DiscoverRequest;
 use WP\McpSchema\Record\GetPromptRequest;
 use WP\McpSchema\Record\InitializeRequest;
+use WP\McpSchema\Record\JSONRPCRequest;
 use WP\McpSchema\Record\ListPromptsRequest;
 use WP\McpSchema\Record\ListResourceTemplatesRequest;
 use WP\McpSchema\Record\ListResourcesRequest;
 use WP\McpSchema\Record\ListToolsRequest;
 use WP\McpSchema\Record\PingRequest;
 use WP\McpSchema\Record\ReadResourceRequest;
+use WP_Error;
 
 /**
  * Service for routing MCP requests to appropriate handlers.
@@ -82,7 +85,7 @@ class RequestRouter {
 		try {
 			// Discovery has never passed through the overridable logical router.
 			$result     = $request instanceof DiscoverRequest
-				? $this->create_discover_data()
+				? $this->create_discover_data( $request_context )
 				: $this->route_request( $request, $request_context, $transport_name );
 			$projecting = true;
 			$result     = $complete( $result );
@@ -133,10 +136,24 @@ class RequestRouter {
 		if ( ! is_string( $method_value ) ) {
 			return McpErrorFactory::invalid_request( $request_id, 'Validated request has no method.' );
 		}
-		$start_time = microtime( true );
-		$tags       = $this->request_observability_tags( $request, $request_context, $transport_name );
+		$start_time        = microtime( true );
+		$tags              = $this->request_observability_tags( $request, $request_context, $transport_name );
+		$extension_handler = $request instanceof JSONRPCRequest
+			? $this->context->mcp_server->get_extension_registry()->resolve_request_handler( $method_value, $request_context )
+			: null;
+		if ( null !== $extension_handler ) {
+			$tags['extension'] = $extension_handler['extension_id'];
+		}
 		try {
-			$result = $this->dispatch( $method_value, $request, $request_context, $request_id );
+			$result = null !== $extension_handler
+				? $this->dispatch_extension_request(
+					$extension_handler['extension_id'],
+					$extension_handler['handler'],
+					$request,
+					$request_context,
+					$request_id
+				)
+				: $this->dispatch( $method_value, $request, $request_context, $request_id );
 		} catch ( \Throwable $exception ) {
 			$tags['error_type']     = get_class( $exception );
 			$tags['error_category'] = $this->categorize_error( $exception );
@@ -261,6 +278,53 @@ class RequestRouter {
 	}
 
 	/**
+	 * Dispatch one validated custom request to an offered extension's handler.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param string                              $extension_id Extension identifier.
+	 * @param callable                            $handler      Extension request handler.
+	 * @param \WP\McpSchema\Record\JSONRPCRequest $request      Validated generic request record.
+	 * @param \WP\MCP\Core\McpRequestContext      $context      Selected request context.
+	 * @param string|int|float|null               $request_id   Validated JSON-RPC request ID.
+	 *
+	 * @return array<string, mixed> Logical result data or JSON-RPC error envelope.
+	 */
+	private function dispatch_extension_request(
+		string $extension_id,
+		callable $handler,
+		JSONRPCRequest $request,
+		McpRequestContext $context,
+		$request_id
+	): array {
+		$result = $handler( $request, $context );
+		if ( $result instanceof WP_Error ) {
+			$protocol_error = McpExtensionError::to_error_response( $request_id, $result );
+			if ( null !== $protocol_error ) {
+				return $protocol_error;
+			}
+
+			$this->context->error_handler->log(
+				'Extension request handler returned WP_Error',
+				array(
+					'extension_id'  => $extension_id,
+					'method'        => $request->getMethod(),
+					'error_code'    => $result->get_error_code(),
+					'error_message' => $result->get_error_message(),
+				)
+			);
+
+			return McpErrorFactory::internal_error( $request_id, $result->get_error_message() );
+		}
+
+		if ( ! is_array( $result ) ) {
+			throw new \UnexpectedValueException( 'Extension request handler must return an array or WP_Error.' );
+		}
+
+		return $result;
+	}
+
+	/**
 	 * Dispatch one validated concrete request to its handler.
 	 *
 	 * @param string $method Validated method name.
@@ -316,16 +380,16 @@ class RequestRouter {
 	/**
 	 * Build logical discovery data from server configuration.
 	 *
+	 * @since n.e.x.t Takes the request context to build the server capabilities.
+	 *
+	 * @param \WP\MCP\Core\McpRequestContext $request_context Exact request context.
+	 *
 	 * @return array<string, mixed> Supported revisions, capabilities, and server instructions.
 	 */
-	private function create_discover_data(): array {
+	private function create_discover_data( McpRequestContext $request_context ): array {
 		return array(
 			'supportedVersions' => McpVersionNegotiator::SUPPORTED_PROTOCOL_VERSIONS,
-			'capabilities'      => array(
-				'prompts'   => array( 'listChanged' => false ),
-				'resources' => array( 'listChanged' => false ),
-				'tools'     => array( 'listChanged' => false ),
-			),
+			'capabilities'      => $this->context->mcp_server->get_server_capabilities( $request_context ),
 			'instructions'      => $this->context->mcp_server->get_server_description(),
 		);
 	}

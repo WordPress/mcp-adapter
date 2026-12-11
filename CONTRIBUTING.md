@@ -20,6 +20,14 @@ We include [several tools](#useful-commands) to help ensure your code meets thes
 
 - All WordPress projects are [licensed under the GPLv2+](/LICENSE), and all contributions to Gutenberg will be released under the GPLv2+ license. You maintain copyright over any contribution you make, and by submitting a pull request, you are agreeing to release that contribution under the GPLv2+ license.
 
+## Experimental APIs
+
+Some PHP symbols, filters, and configuration keys carry an `@experimental` tag in their docblock, next to `@since`. They are not covered by the backward-compatibility promise. They may change or be removed in a minor release, with a `CHANGELOG.md` entry under "Changed". Everything without the tag keeps the usual contract: the public class surface, the extension points, and the emitted wire output.
+
+The wire output of an MCP protocol extension follows the specification of that extension, not the adapter's version numbers. When an extension's specification changes, the adapter may change its output in a minor release.
+
+Mark new experimental code with `@experimental` and `@since n.e.x.t`. Do not put experimental code in a separate namespace: graduating it would then mean moving classes. An `@experimental` tag can be removed once the API has served for one minor release with no change.
+
 ## Reporting Security Issues
 
 Please see [SECURITY.md](SECURITY.md).

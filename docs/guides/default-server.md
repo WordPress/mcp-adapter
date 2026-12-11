@@ -228,8 +228,11 @@ $wordpress_defaults = array(
     ),
     'resources'              => array(),
     'prompts'                => array(),
+    'extensions'             => array(), // Experimental. McpExtensionInterface instances.
 );
 ```
+
+The `extensions` key registers MCP protocol extensions on the default server. See the [extensions guide](extensions.md).
 
 ## Core Abilities
 

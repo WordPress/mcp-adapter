@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file, per [the Keep a Changelog standard](http://keepachangelog.com/), and will adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Experimental per-server MCP protocol extensions: `McpExtensionInterface`, `McpResourceExtensionInterface`, `McpToolCallExtensionInterface`, `McpNameParamExtensionInterface`, `McpToolCallInterception`, `McpExtensionError`, `McpRequestContext::client_supports_extension()`, `McpRequestContext::client_extension_settings()`, `McpServer::register_extension()`, `McpServer::offered_extensions()`, `McpServer::get_server_capabilities()`, and an `extensions` key in `mcp_adapter_default_server_config`. A registered extension is advertised in `capabilities.extensions` of `initialize` and `server/discover`, only on the negotiated protocol versions it lists. Extensions can register per-revision custom request methods (with core-method and duplicate-claim collision checks, generic `JSONRPCRequest`/`Result` hydration, optional 2026-07-28 `Mcp-Name` header validation, extension observability tags, and explicit protocol errors via `McpExtensionError`), internal extension notification routing (HTTP 202 with observability logging on failure), extension-owned resources with unoffered resource and app-only tool visibility gating, and `tools/call` interception with extension result types validated and encoded through the generic `Result` record. This API is marked `@experimental` and may change in a minor release. Advertising `capabilities.extensions` through `initialize` extends the 2025-11-25 schema, which does not define the field, as the MCP extensions overview describes. See the [extensions guide](docs/guides/extensions.md).
+- Passed `McpRequestContext` as a new fourth argument to `mcp_adapter_tools_list`, `mcp_adapter_resources_list`, and `mcp_adapter_prompts_list` (backward compatible with existing 1- to 3-argument callbacks).
+
+### Changed
+- A legacy `initialize` request keeps only the `capabilities.extensions` entries that are JSON objects. Other entries, such as `[]`, are removed before the session is stored, so a client's `{}` reads as a declaration and `[]` does not, on the handshake and on every later request of the session.
+- `capabilities.extensions` entries returned by `mcp_adapter_server_capabilities` that are not objects are removed with a warning on every revision. So is an entry the filter adds for a registered extension that the server does not offer on that request. An empty `extensions` map from the filter is sent as `{}`.
+
 ## [0.7.3] - 2026-12-10
 
 ### Changed

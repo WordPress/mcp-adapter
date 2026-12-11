@@ -61,13 +61,15 @@ class PromptsHandler {
 		 * Filters the list of prompts before returning to the client.
 		 *
 		 * @since 0.5.0
+		 * @since n.e.x.t Added `$context`.
 		 *
 		 * @param array<\WP\McpSchema\Record\Prompt> $prompts Prompt records.
 		 * @param \WP\MCP\Core\McpServer             $server  MCP server.
-		 * @param \WP\McpSchema\Schema                $schema  Selected schema.
+		 * @param \WP\McpSchema\Schema               $schema  Selected schema.
+		 * @param \WP\MCP\Core\McpRequestContext     $context Exact request context.
 		 */
 		$prompts = $this->validate_filtered_list(
-			apply_filters( 'mcp_adapter_prompts_list', $prompts, $this->mcp, $schema ),
+			apply_filters( 'mcp_adapter_prompts_list', $prompts, $this->mcp, $schema, $request_context ),
 			$prompts,
 			'mcp_adapter_prompts_list',
 			$this->mcp->get_error_handler()
