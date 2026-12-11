@@ -1,6 +1,6 @@
 # MCP Protocol Extensions (experimental)
 
-> **Experimental.** `McpExtensionInterface`, `McpServer::register_extension()`, `McpServer::offered_extensions()`, `McpServer::get_server_capabilities()`, and the `extensions` key of `mcp_adapter_default_server_config` are marked `@experimental`. They may change or be removed in a minor release. See "Experimental APIs" in [CONTRIBUTING.md](../../CONTRIBUTING.md).
+> **Experimental.** `McpExtensionInterface`, `McpResourceExtensionInterface`, `McpExtensionError`, `McpServer::register_extension()`, `McpServer::offered_extensions()`, `McpServer::get_server_capabilities()`, and the `extensions` key of `mcp_adapter_default_server_config` are marked `@experimental`. They may change or be removed in a minor release. See "Experimental APIs" in [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 An [MCP extension](https://modelcontextprotocol.io/extensions/overview) is an optional addition to the protocol, identified by a vendor-prefixed identifier such as `io.modelcontextprotocol/ui`. A server advertises the extensions it supports in `capabilities.extensions`, with one settings object per extension.
 
@@ -15,7 +15,7 @@ Extensions are off by default. The adapter advertises nothing until code registe
 
 ## Current limits
 
-This version advertises extensions only. It does not route extension request methods, serve extension resources, or change tool results. A server refuses to register an extension whose `get_request_handlers()` returns handlers.
+This version advertises extensions, routes extension request methods, serves extension-owned resources with tool `_meta` and visibility gating, and maps extension protocol errors. Tool-call interception, per-request client-extension helpers on `McpRequestContext`, and a public notification-handler interface are not available yet.
 
 ## Writing an extension
 
@@ -48,7 +48,11 @@ final class MyExtension implements McpExtensionInterface {
 	}
 
 	public function get_request_handlers( string $protocol_version ): array {
-		return array(); // Not routed yet.
+		return array(
+			'com.example/ping' => static function ( \WP\McpSchema\Record\JSONRPCRequest $request, McpRequestContext $context ): array {
+				return array( 'ok' => true, 'version' => $context->protocol_version() );
+			},
+		);
 	}
 }
 ```
@@ -58,6 +62,24 @@ Rules:
 - **Identifier.** `{vendor-prefix}/{extension-name}`, with the rules of MCP `_meta` keys and a mandatory prefix. Each prefix label starts with a letter and ends with a letter or digit. Use a reversed domain name you own, such as `com.example/`. The `io.modelcontextprotocol/` prefix is for official MCP extensions.
 - **Protocol versions.** These are negotiated identifiers, as `McpRequestContext::protocol_version()` returns them, not schema revisions. A `2025-06-18` client is served by the 2025-11-25 schema but negotiates `2025-06-18`. An extension that lists only `2025-11-25` is not advertised to it. List only the versions the extension's specification defines.
 - **Settings.** Return a `\stdClass`, never an array. An empty PHP array is sent as `[]`, which is not a valid settings object.
+- **Request handlers.** Map method names to `callable( JSONRPCRequest $request, McpRequestContext $context ): array|WP_Error`. Registration checks collisions per served schema revision, so `tasks/get` is accepted on `2026-07-28` and refused on `2025-11-25` where it is a core method. Duplicate method claims on the same server and protocol version are refused. Methods are routed only when the owning extension is in `offered_extensions()`; otherwise the server answers `-32601`. Results hydrate through the generic `Result` record (adding `_meta["io.modelcontextprotocol/serverInfo"]` and defaulting `resultType` to `complete` on `2026-07-28`, while preserving a `resultType` set by the handler) and record an `extension` observability tag.
+
+## Returning protocol errors
+
+Extension handlers that need to return an explicit JSON-RPC error code and `data` use `WP\MCP\Extensions\McpExtensionError`:
+
+- `McpExtensionError::protocol_error( int $code, string $message, $data = null )` returns a `WP_Error` that maps to that exact JSON-RPC error code and optional `data`.
+- `McpExtensionError::missing_capability( \stdClass $required )` returns a `-32021` `MissingRequiredClientCapabilityError` with `data.requiredCapabilities` and HTTP 400.
+
+Any other `WP_Error` returned by an extension handler becomes `-32603` (`Internal error`). The adapter passes integer codes through without policing them; per the MCP specification, codes `-32020` to `-32099` are reserved for codes defined by the negotiated core schema (`-32020` to `-32022`), and third-party extensions should use codes outside `-32768..-32000`.
+
+## Extension resources
+
+Implement `WP\MCP\Extensions\Contracts\McpResourceExtensionInterface` when an extension owns server-readable resources (such as MCP Apps `ui://` or Skills `skill://` resources) or tool `_meta` keys that link to them:
+
+- `get_resources()` returns `McpResource` instances registered atomically into the server's component registry. Registration rejects duplicate URIs, URIs already registered on the server (with RFC 3986 scheme case folding), resources without a valid projection for a served schema, and tool `_meta` keys already owned by another extension.
+- `resources/list` and `resources/read` serve an extension's resources only when that extension is in `offered_extensions( $context )`; otherwise `resources/list` omits them and `resources/read` returns resource-not-found (`-32602` on `2026-07-28`, `-32002` on `2025-11-25`).
+- When a resource extension is not offered on a request, `tools/list` (after `mcp_adapter_tools_list`) passes each tool through `filter_unoffered_tool( array $tool ): ?array`. Returning `null` omits the tool (for example an Apps tool whose `_meta.ui.visibility` excludes `"model"`). For remaining tools, the adapter strips every key returned by `get_tool_meta_keys()` from `_meta` and drops `_meta` if it becomes empty. When no resource extension is registered, `tools/list` is untouched.
 
 ## Registering on your own server
 
@@ -69,8 +91,12 @@ add_action( 'mcp_adapter_init', function ( $adapter ) {
 
 	$result = $adapter->get_server( 'my-server' )->register_extension( new MyExtension() );
 	if ( is_wp_error( $result ) ) {
-		// mcp_extension_invalid_id, mcp_extension_duplicate_id,
-		// mcp_extension_invalid_protocol_versions, mcp_extension_request_handlers_unsupported,
+		// Validation failure codes: mcp_extension_invalid_id, mcp_extension_duplicate_id,
+		// mcp_extension_invalid_protocol_versions, mcp_extension_invalid_request_handlers,
+		// mcp_extension_core_method_conflict, mcp_extension_duplicate_method,
+		// mcp_extension_invalid_resources, mcp_extension_duplicate_resource_uri,
+		// mcp_extension_resource_uri_conflict, mcp_extension_resource_unavailable,
+		// mcp_extension_invalid_tool_meta_keys, mcp_extension_tool_meta_key_conflict,
 		// or mcp_extension_exception.
 		error_log( $result->get_error_message() );
 	}

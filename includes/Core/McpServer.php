@@ -357,6 +357,12 @@ class McpServer {
 	/**
 	 * Get all resources registered to this server.
 	 *
+	 * This method has no request context, so on a server with registered
+	 * {@see \WP\MCP\Extensions\Contracts\McpResourceExtensionInterface}
+	 * extensions it also returns extension resources whose extension may not be
+	 * offered on a given request. Protocol handlers gate listed and readable
+	 * resources on {@see offered_extensions()}.
+	 *
 	 * @param \WP\McpSchema\Schema $schema Selected exact schema.
 	 * @return array<string, \WP\McpSchema\Record\Resource>
 	 */
@@ -500,8 +506,11 @@ class McpServer {
 	 * Registration is atomic: an extension that fails validation adds nothing.
 	 * Validation fails when the identifier does not follow the MCP extension
 	 * identifier rules, when the identifier is already registered on this server,
-	 * when the protocol version list is empty or not a list of strings, or when
-	 * the extension returns request handlers, which are not routed yet.
+	 * when the protocol version list is empty or not a list of strings, when a
+	 * request handler collides with a core MCP method of a served revision or
+	 * with another extension on the same server and protocol version, or when a
+	 * resource extension declares invalid, duplicate, colliding, or unprojectable
+	 * resources or colliding tool `_meta` keys.
 	 *
 	 * @experimental This method may change or be removed in a minor release.
 	 *               See "Experimental APIs" in CONTRIBUTING.md.
@@ -554,11 +563,25 @@ class McpServer {
 	}
 
 	/**
+	 * Get the server's extension registry.
+	 *
+	 * @internal
+	 * @experimental This method may change or be removed in a minor release.
+	 *               See "Experimental APIs" in CONTRIBUTING.md.
+	 * @since n.e.x.t
+	 *
+	 * @return \WP\MCP\Extensions\McpExtensionRegistry
+	 */
+	public function get_extension_registry(): McpExtensionRegistry {
+		return $this->extension_registry();
+	}
+
+	/**
 	 * Get the extension registry, creating it on first use.
 	 */
 	private function extension_registry(): McpExtensionRegistry {
 		if ( null === $this->extension_registry ) {
-			$this->extension_registry = new McpExtensionRegistry( $this );
+			$this->extension_registry = new McpExtensionRegistry( $this, $this->component_registry );
 		}
 
 		return $this->extension_registry;

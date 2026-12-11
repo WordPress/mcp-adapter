@@ -9,10 +9,15 @@ declare( strict_types=1 );
 
 namespace WP\MCP\Extensions;
 
+use WP\MCP\Core\McpComponentRegistry;
 use WP\MCP\Core\McpRequestContext;
 use WP\MCP\Core\McpServer;
 use WP\MCP\Core\McpServerCapabilities;
+use WP\MCP\Core\McpVersionNegotiator;
+use WP\MCP\Domain\Resources\McpResource;
+use WP\MCP\Domain\Utils\McpValidator;
 use WP\MCP\Extensions\Contracts\McpExtensionInterface;
+use WP\MCP\Extensions\Contracts\McpResourceExtensionInterface;
 use WP_Error;
 
 /**
@@ -40,11 +45,53 @@ final class McpExtensionRegistry {
 	private McpServer $server;
 
 	/**
+	 * Component registry used to register extension-owned resources.
+	 *
+	 * @var \WP\MCP\Core\McpComponentRegistry|null
+	 */
+	private ?McpComponentRegistry $component_registry;
+
+	/**
 	 * Registered extensions with the protocol versions read at registration.
 	 *
 	 * @var array<string, array{extension: \WP\MCP\Extensions\Contracts\McpExtensionInterface, protocol_versions: list<string>}>
 	 */
 	private array $extensions = array();
+
+	/**
+	 * Registered custom request handlers keyed by negotiated protocol version and method name.
+	 *
+	 * @var array<string, array<string, array{extension_id: string, handler: callable}>>
+	 */
+	private array $request_handlers = array();
+
+	/**
+	 * Registered custom notification handlers keyed by negotiated protocol version and method name.
+	 *
+	 * @var array<string, array<string, array{extension_id: string, handler: callable}>>
+	 */
+	private array $notification_handlers = array();
+
+	/**
+	 * Scheme-folded resource URI to owning extension identifier.
+	 *
+	 * @var array<string, string>
+	 */
+	private array $resource_owners = array();
+
+	/**
+	 * Top-level tool `_meta` key to owning extension identifier.
+	 *
+	 * @var array<string, string>
+	 */
+	private array $tool_meta_key_owners = array();
+
+	/**
+	 * Registered resource extensions and their owned tool `_meta` keys, in registration order.
+	 *
+	 * @var array<string, array{extension: \WP\MCP\Extensions\Contracts\McpResourceExtensionInterface, tool_meta_keys: list<string>}>
+	 */
+	private array $resource_extensions = array();
 
 	/**
 	 * Request context of the cached capabilities.
@@ -63,10 +110,12 @@ final class McpExtensionRegistry {
 	/**
 	 * Constructor.
 	 *
-	 * @param \WP\MCP\Core\McpServer $server The server that owns this registry.
+	 * @param \WP\MCP\Core\McpServer                 $server             The server that owns this registry.
+	 * @param \WP\MCP\Core\McpComponentRegistry|null $component_registry Component registry for extension resources.
 	 */
-	public function __construct( McpServer $server ) {
-		$this->server = $server;
+	public function __construct( McpServer $server, ?McpComponentRegistry $component_registry = null ) {
+		$this->server             = $server;
+		$this->component_registry = $component_registry;
 	}
 
 	/**
@@ -80,32 +129,126 @@ final class McpExtensionRegistry {
 	 * @return true|\WP_Error True on success, WP_Error when validation fails.
 	 */
 	public function register( McpExtensionInterface $extension ) {
-		$id                = get_class( $extension );
-		$protocol_versions = array();
+		$id        = get_class( $extension );
+		$validated = null;
 		try {
-			$id                = $extension->get_id();
-			$protocol_versions = $extension->get_protocol_versions();
-			$error             = $this->validate( $extension, $id, $protocol_versions );
+			$id        = $extension->get_id();
+			$validated = $this->validate( $extension, $id, $extension->get_protocol_versions() );
 		} catch ( \Throwable $throwable ) {
-			$error = new WP_Error(
+			$validated = new WP_Error(
 				'mcp_extension_exception',
 				sprintf( 'Extension "%s" threw during registration: %s', $id, $throwable->getMessage() )
 			);
 		}
 
-		if ( $error instanceof WP_Error ) {
-			$this->record( $id, 'failed', array( 'failure_reason' => $error->get_error_code() ) );
+		if ( $validated instanceof WP_Error ) {
+			$this->record( $id, 'failed', array( 'failure_reason' => $validated->get_error_code() ) );
 
-			return $error;
+			return $validated;
 		}
 
-		/** @var list<string> $protocol_versions */
+		if ( array() !== $validated['resources'] && null !== $this->component_registry ) {
+			$this->component_registry->register_resources( $validated['resources'] );
+		}
+
 		$this->extensions[ $id ] = array(
 			'extension'         => $extension,
-			'protocol_versions' => $protocol_versions,
+			'protocol_versions' => $validated['protocol_versions'],
 		);
-		$this->cached_context    = null;
+
+		foreach ( $validated['request_handlers'] as $protocol_version => $handlers ) {
+			foreach ( $handlers as $method => $handler ) {
+				$this->request_handlers[ $protocol_version ][ $method ] = array(
+					'extension_id' => $id,
+					'handler'      => $handler,
+				);
+			}
+		}
+
+		if ( $extension instanceof McpResourceExtensionInterface ) {
+			foreach ( $validated['folded_resource_uris'] as $folded_uri ) {
+				$this->resource_owners[ $folded_uri ] = $id;
+			}
+			foreach ( $validated['tool_meta_keys'] as $meta_key ) {
+				$this->tool_meta_key_owners[ $meta_key ] = $id;
+			}
+			$this->resource_extensions[ $id ] = array(
+				'extension'      => $extension,
+				'tool_meta_keys' => $validated['tool_meta_keys'],
+			);
+		}
+
+		$this->cached_context = null;
 		$this->record( $id, 'success' );
+
+		return true;
+	}
+
+	/**
+	 * Register custom notification handlers for an already-registered extension.
+	 *
+	 * Rejects core notification names of the schema serving `$protocol_version`
+	 * and duplicate claims on the same server and protocol version.
+	 *
+	 * @internal
+	 * @since n.e.x.t
+	 *
+	 * @param string                  $extension_id     Registered extension identifier.
+	 * @param string                  $protocol_version Negotiated protocol version.
+	 * @param array<string, callable> $handlers         Notification method name to handler.
+	 *
+	 * @return true|\WP_Error True on success, WP_Error when validation fails.
+	 */
+	public function register_notification_handlers( string $extension_id, string $protocol_version, array $handlers ) {
+		if ( ! isset( $this->extensions[ $extension_id ] ) ) {
+			return new WP_Error(
+				'mcp_extension_not_registered',
+				sprintf( 'Extension "%s" is not registered on server "%s".', $extension_id, $this->server->get_server_id() )
+			);
+		}
+
+		if ( ! in_array( $protocol_version, $this->extensions[ $extension_id ]['protocol_versions'], true ) ) {
+			return new WP_Error(
+				'mcp_extension_invalid_protocol_versions',
+				sprintf( 'Extension "%s" is not registered for protocol version "%s".', $extension_id, $protocol_version )
+			);
+		}
+
+		$schema = $this->schema_for_protocol_version( $protocol_version );
+		foreach ( $handlers as $method => $handler ) {
+			if ( ! is_string( $method ) || '' === $method || ! is_callable( $handler ) ) {
+				return new WP_Error(
+					'mcp_extension_invalid_notification_handlers',
+					sprintf( 'Extension "%s" must map non-empty notification method names to callables for "%s".', $extension_id, $protocol_version )
+				);
+			}
+
+			if ( null !== $schema && $schema->allowsClientNotification( $method ) ) {
+				return new WP_Error(
+					'mcp_extension_core_notification_conflict',
+					sprintf( 'Extension "%s" cannot register core MCP notification "%s" for protocol version "%s".', $extension_id, $method, $protocol_version )
+				);
+			}
+
+			if ( isset( $this->notification_handlers[ $protocol_version ][ $method ] ) ) {
+				return new WP_Error(
+					'mcp_extension_duplicate_notification',
+					sprintf(
+						'Notification "%s" for protocol version "%s" is already registered by extension "%s".',
+						$method,
+						$protocol_version,
+						$this->notification_handlers[ $protocol_version ][ $method ]['extension_id']
+					)
+				);
+			}
+		}
+
+		foreach ( $handlers as $method => $handler ) {
+			$this->notification_handlers[ $protocol_version ][ $method ] = array(
+				'extension_id' => $extension_id,
+				'handler'      => $handler,
+			);
+		}
 
 		return true;
 	}
@@ -160,6 +303,97 @@ final class McpExtensionRegistry {
 	}
 
 	/**
+	 * Resolve a custom request handler when its owning extension is offered on this request.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param string                         $method  Requested method name.
+	 * @param \WP\MCP\Core\McpRequestContext $context Exact request context.
+	 *
+	 * @return array{extension_id: string, handler: callable}|null Handler entry, or null when not registered or not offered.
+	 */
+	public function resolve_request_handler( string $method, McpRequestContext $context ): ?array {
+		$entry = $this->request_handlers[ $context->protocol_version() ][ $method ] ?? null;
+		if ( null === $entry ) {
+			return null;
+		}
+
+		$offered = $this->offered( $context );
+
+		return isset( $offered[ $entry['extension_id'] ] ) ? $entry : null;
+	}
+
+	/**
+	 * Resolve a custom notification handler when its owning extension is offered on this request.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param string                         $method  Notification method name.
+	 * @param \WP\MCP\Core\McpRequestContext $context Exact request context.
+	 *
+	 * @return array{extension_id: string, handler: callable}|null Handler entry, or null when not registered or not offered.
+	 */
+	public function resolve_notification_handler( string $method, McpRequestContext $context ): ?array {
+		$entry = $this->notification_handlers[ $context->protocol_version() ][ $method ] ?? null;
+		if ( null === $entry ) {
+			return null;
+		}
+
+		$offered = $this->offered( $context );
+
+		return isset( $offered[ $entry['extension_id'] ] ) ? $entry : null;
+	}
+
+	/**
+	 * Whether any registered extension owns server resources.
+	 *
+	 * @since n.e.x.t
+	 */
+	public function has_resource_owners(): bool {
+		return array() !== $this->resource_owners;
+	}
+
+	/**
+	 * Get the extension identifier that owns a resource URI, or null for core resources.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param string $uri Resource URI.
+	 *
+	 * @return string|null Owning extension identifier, or null when not extension-owned.
+	 */
+	public function resource_owner( string $uri ): ?string {
+		return $this->resource_owners[ McpValidator::fold_uri_scheme( $uri ) ] ?? null;
+	}
+
+	/**
+	 * Get registered resource extensions that are not offered on this request.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param \WP\MCP\Core\McpRequestContext $context Exact request context.
+	 *
+	 * @return list<array{extension: \WP\MCP\Extensions\Contracts\McpResourceExtensionInterface, tool_meta_keys: list<string>}>
+	 */
+	public function unoffered_resource_extensions( McpRequestContext $context ): array {
+		if ( array() === $this->resource_extensions ) {
+			return array();
+		}
+
+		$offered   = $this->offered( $context );
+		$unoffered = array();
+		foreach ( $this->resource_extensions as $id => $entry ) {
+			if ( isset( $offered[ $id ] ) ) {
+				continue;
+			}
+
+			$unoffered[] = $entry;
+		}
+
+		return $unoffered;
+	}
+
+	/**
 	 * Collect the settings of each extension defined for the negotiated version.
 	 *
 	 * @param \WP\MCP\Core\McpRequestContext $context Exact request context.
@@ -198,15 +432,21 @@ final class McpExtensionRegistry {
 	}
 
 	/**
-	 * Validate one extension before registration.
+	 * Validate one extension before mutating registry state.
 	 *
 	 * @param \WP\MCP\Extensions\Contracts\McpExtensionInterface $extension         Extension to validate.
 	 * @param string                                              $id                Extension identifier.
 	 * @param mixed                                               $protocol_versions Declared protocol versions.
 	 *
-	 * @return \WP_Error|null Error, or null when the extension is valid.
+	 * @return array{
+	 *   protocol_versions: list<string>,
+	 *   request_handlers: array<string, array<string, callable>>,
+	 *   resources: list<\WP\MCP\Domain\Resources\McpResource>,
+	 *   folded_resource_uris: list<string>,
+	 *   tool_meta_keys: list<string>
+	 * }|\WP_Error Validated registration data, or WP_Error when validation fails.
 	 */
-	private function validate( McpExtensionInterface $extension, string $id, $protocol_versions ): ?WP_Error {
+	private function validate( McpExtensionInterface $extension, string $id, $protocol_versions ) {
 		if ( 1 !== preg_match( self::ID_PATTERN, $id ) ) {
 			return new WP_Error(
 				'mcp_extension_invalid_id',
@@ -228,6 +468,7 @@ final class McpExtensionRegistry {
 			);
 		}
 
+		$unique_versions = array();
 		foreach ( $protocol_versions as $protocol_version ) {
 			if ( ! is_string( $protocol_version ) || '' === $protocol_version ) {
 				return new WP_Error(
@@ -235,17 +476,265 @@ final class McpExtensionRegistry {
 					sprintf( 'Extension "%s" must list protocol versions as non-empty strings.', $id )
 				);
 			}
+			if ( in_array( $protocol_version, $unique_versions, true ) ) {
+				continue;
+			}
 
-			// Capability-only extensions for now: the adapter does not route extension methods yet.
-			if ( array() !== $extension->get_request_handlers( $protocol_version ) ) {
-				return new WP_Error(
-					'mcp_extension_request_handlers_unsupported',
-					sprintf( 'Extension "%s" returns request handlers for "%s". Extension request routing is not available yet.', $id, $protocol_version )
-				);
+			$unique_versions[] = $protocol_version;
+		}
+
+		$request_handlers = $this->validate_request_handlers( $extension, $id, $unique_versions );
+		if ( $request_handlers instanceof WP_Error ) {
+			return $request_handlers;
+		}
+
+		$resources            = array();
+		$folded_resource_uris = array();
+		$tool_meta_keys       = array();
+
+		if ( $extension instanceof McpResourceExtensionInterface ) {
+			$validated_resources = $this->validate_resource_extension( $extension, $id, $unique_versions );
+			if ( $validated_resources instanceof WP_Error ) {
+				return $validated_resources;
+			}
+
+			$resources            = $validated_resources['resources'];
+			$folded_resource_uris = $validated_resources['folded_resource_uris'];
+			$tool_meta_keys       = $validated_resources['tool_meta_keys'];
+		}
+
+		return array(
+			'protocol_versions'    => $unique_versions,
+			'request_handlers'     => $request_handlers,
+			'resources'            => $resources,
+			'folded_resource_uris' => $folded_resource_uris,
+			'tool_meta_keys'       => $tool_meta_keys,
+		);
+	}
+
+	/**
+	 * Validate an extension's custom request handlers per served revision.
+	 *
+	 * @param \WP\MCP\Extensions\Contracts\McpExtensionInterface $extension         Extension to validate.
+	 * @param string                                              $id                Extension identifier.
+	 * @param list<string>                                        $protocol_versions Unique protocol versions.
+	 *
+	 * @return array<string, array<string, callable>>|\WP_Error
+	 */
+	private function validate_request_handlers( McpExtensionInterface $extension, string $id, array $protocol_versions ) {
+		$validated = array();
+		foreach ( $protocol_versions as $protocol_version ) {
+			$handlers = $extension->get_request_handlers( $protocol_version );
+			$schema   = $this->schema_for_protocol_version( $protocol_version );
+			foreach ( $handlers as $method => $handler ) {
+				if ( ! is_string( $method ) || '' === $method || ! is_callable( $handler ) ) {
+					return new WP_Error(
+						'mcp_extension_invalid_request_handlers',
+						sprintf( 'Extension "%s" must map non-empty request method names to callables for "%s".', $id, $protocol_version )
+					);
+				}
+
+				if ( null !== $schema && $schema->allowsClientRequest( $method ) ) {
+					return new WP_Error(
+						'mcp_extension_core_method_conflict',
+						sprintf( 'Extension "%s" cannot register core MCP request method "%s" for protocol version "%s".', $id, $method, $protocol_version )
+					);
+				}
+
+				if ( isset( $this->request_handlers[ $protocol_version ][ $method ] ) ) {
+					return new WP_Error(
+						'mcp_extension_duplicate_method',
+						sprintf(
+							'Method "%s" for protocol version "%s" is already registered by extension "%s".',
+							$method,
+							$protocol_version,
+							$this->request_handlers[ $protocol_version ][ $method ]['extension_id']
+						)
+					);
+				}
+
+				$validated[ $protocol_version ][ $method ] = $handler;
 			}
 		}
 
-		return null;
+		return $validated;
+	}
+
+	/**
+	 * Validate an extension's resources and owned tool `_meta` keys.
+	 *
+	 * @param \WP\MCP\Extensions\Contracts\McpResourceExtensionInterface $extension         Resource extension to validate.
+	 * @param string                                                      $id                Extension identifier.
+	 * @param list<string>                                                $protocol_versions Unique protocol versions.
+	 *
+	 * @return array{
+	 *   resources: list<\WP\MCP\Domain\Resources\McpResource>,
+	 *   folded_resource_uris: list<string>,
+	 *   tool_meta_keys: list<string>
+	 * }|\WP_Error
+	 */
+	private function validate_resource_extension( McpResourceExtensionInterface $extension, string $id, array $protocol_versions ) {
+		return $this->validate_resource_payloads(
+			$id,
+			$protocol_versions,
+			$extension->get_resources(),
+			$extension->get_tool_meta_keys()
+		);
+	}
+
+	/**
+	 * Validate raw resources and tool `_meta` keys returned by a resource extension.
+	 *
+	 * Accepts mixed values so defensive runtime checks run against third-party
+	 * implementations that do not match the PHPDoc contract.
+	 *
+	 * @param string       $id                Extension identifier.
+	 * @param list<string> $protocol_versions Unique protocol versions.
+	 * @param mixed        $resources         Resources returned by `get_resources()`.
+	 * @param mixed        $tool_meta_keys    Keys returned by `get_tool_meta_keys()`.
+	 *
+	 * @return array{
+	 *   resources: list<\WP\MCP\Domain\Resources\McpResource>,
+	 *   folded_resource_uris: list<string>,
+	 *   tool_meta_keys: list<string>
+	 * }|\WP_Error
+	 */
+	private function validate_resource_payloads( string $id, array $protocol_versions, $resources, $tool_meta_keys ) {
+		if ( ! is_array( $resources ) || array_values( $resources ) !== $resources ) {
+			return new WP_Error(
+				'mcp_extension_invalid_resources',
+				sprintf( 'Extension "%s" must return a list of McpResource instances.', $id )
+			);
+		}
+
+		if ( array() !== $resources && null === $this->component_registry ) {
+			return new WP_Error(
+				'mcp_extension_component_registry_unavailable',
+				sprintf( 'Extension "%s" cannot register resources because the server component registry is unavailable.', $id )
+			);
+		}
+
+		$required_schemas = array();
+		foreach ( $protocol_versions as $protocol_version ) {
+			$schema = $this->schema_for_protocol_version( $protocol_version );
+			if ( null === $schema ) {
+				continue;
+			}
+
+			$required_schemas[ $schema->version() ] = $schema;
+		}
+
+		$seen_uris            = array();
+		$folded_resource_uris = array();
+		$validated_resources  = array();
+		foreach ( $resources as $resource ) {
+			if ( ! $resource instanceof McpResource ) {
+				return new WP_Error(
+					'mcp_extension_invalid_resources',
+					sprintf( 'Extension "%s" must return only McpResource instances from get_resources().', $id )
+				);
+			}
+
+			$uri    = $resource->get_uri();
+			$folded = McpValidator::fold_uri_scheme( $uri );
+			if ( isset( $seen_uris[ $folded ] ) ) {
+				return new WP_Error(
+					'mcp_extension_duplicate_resource_uri',
+					sprintf( 'Extension "%s" declares duplicate resource URI "%s".', $id, $uri )
+				);
+			}
+			$seen_uris[ $folded ] = true;
+
+			if ( null !== $this->server->get_mcp_resource( $uri ) ) {
+				return new WP_Error(
+					'mcp_extension_resource_uri_conflict',
+					sprintf( 'Resource URI "%s" from extension "%s" is already registered on server "%s".', $uri, $id, $this->server->get_server_id() )
+				);
+			}
+
+			if ( array() !== $required_schemas ) {
+				foreach ( $required_schemas as $schema_version => $schema ) {
+					if ( ! $resource->is_available_for( $schema ) ) {
+						return new WP_Error(
+							'mcp_extension_resource_unavailable',
+							sprintf( 'Resource "%s" from extension "%s" has no valid projection for schema "%s".', $uri, $id, $schema_version )
+						);
+					}
+				}
+			} else {
+				$has_any = false;
+				foreach ( McpVersionNegotiator::SUPPORTED_PROTOCOL_VERSIONS as $revision ) {
+					if ( $resource->is_available_for( $this->server->get_schemas()->forVersion( $revision ) ) ) {
+						$has_any = true;
+						break;
+					}
+				}
+				if ( ! $has_any ) {
+					return new WP_Error(
+						'mcp_extension_resource_unavailable',
+						sprintf( 'Resource "%s" from extension "%s" has no valid projection for any supported schema.', $uri, $id )
+					);
+				}
+			}
+
+			$validated_resources[]  = $resource;
+			$folded_resource_uris[] = $folded;
+		}
+
+		if ( ! is_array( $tool_meta_keys ) || array_values( $tool_meta_keys ) !== $tool_meta_keys ) {
+			return new WP_Error(
+				'mcp_extension_invalid_tool_meta_keys',
+				sprintf( 'Extension "%s" must return a list of non-empty string tool _meta keys.', $id )
+			);
+		}
+
+		$unique_keys = array();
+		foreach ( $tool_meta_keys as $key ) {
+			if ( ! is_string( $key ) || '' === $key ) {
+				return new WP_Error(
+					'mcp_extension_invalid_tool_meta_keys',
+					sprintf( 'Extension "%s" must return non-empty strings from get_tool_meta_keys().', $id )
+				);
+			}
+			if ( isset( $this->tool_meta_key_owners[ $key ] ) ) {
+				return new WP_Error(
+					'mcp_extension_tool_meta_key_conflict',
+					sprintf(
+						'Tool _meta key "%s" from extension "%s" is already owned by extension "%s".',
+						$key,
+						$id,
+						$this->tool_meta_key_owners[ $key ]
+					)
+				);
+			}
+			if ( in_array( $key, $unique_keys, true ) ) {
+				continue;
+			}
+
+			$unique_keys[] = $key;
+		}
+
+		return array(
+			'resources'            => $validated_resources,
+			'folded_resource_uris' => $folded_resource_uris,
+			'tool_meta_keys'       => $unique_keys,
+		);
+	}
+
+	/**
+	 * Resolve the schema catalog that serves one negotiated protocol version, if supported.
+	 *
+	 * @param string $protocol_version Negotiated protocol version.
+	 *
+	 * @return \WP\McpSchema\Schema|null Schema catalog, or null for an unsupported version.
+	 */
+	private function schema_for_protocol_version( string $protocol_version ): ?\WP\McpSchema\Schema {
+		$schema_version = McpVersionNegotiator::schema_version_for( $protocol_version );
+		if ( ! McpVersionNegotiator::is_supported( $schema_version ) ) {
+			return null;
+		}
+
+		return $this->server->get_schemas()->forVersion( $schema_version );
 	}
 
 	/**

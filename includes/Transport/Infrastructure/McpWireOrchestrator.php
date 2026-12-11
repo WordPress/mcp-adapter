@@ -29,6 +29,8 @@ use WP\McpSchema\Record\InitializeResult;
 use WP\McpSchema\Record\InitializedNotification;
 use WP\McpSchema\Record\InputRequiredResult;
 use WP\McpSchema\Record\JSONRPCErrorResponse;
+use WP\McpSchema\Record\JSONRPCNotification;
+use WP\McpSchema\Record\JSONRPCRequest;
 use WP\McpSchema\Record\JSONRPCResultResponse;
 use WP\McpSchema\Record\ListPromptsRequest;
 use WP\McpSchema\Record\ListPromptsResult;
@@ -46,6 +48,7 @@ use WP\McpSchema\Record\PingRequest;
 use WP\McpSchema\Record\ReadResourceRequest;
 use WP\McpSchema\Record\ReadResourceResult;
 use WP\McpSchema\Record\ReadResourceResultResponse;
+use WP\McpSchema\Record\Result;
 use WP\McpSchema\Record\ResultMetaObject;
 use WP\McpSchema\Record\UnsupportedProtocolVersionError;
 use WP\McpSchema\Schema;
@@ -262,7 +265,20 @@ final class McpWireOrchestrator {
 		}
 
 		if ( $notification ) {
-			if ( ! $this->allows_notification( $selection, $method, $schema ) ) {
+			if ( $this->allows_notification( $selection, $method, $schema ) ) {
+				try {
+					$this->hydrate_inbound( $method, true, $schema, $message );
+				} catch ( \Throwable $throwable ) {
+					return array(
+						'context'          => $request_context,
+						'method'           => $method,
+						'id'               => null,
+						'notification'     => true,
+						'response'         => null,
+						'initializeParams' => null,
+					);
+				}
+
 				return array(
 					'context'          => $request_context,
 					'method'           => $method,
@@ -273,16 +289,18 @@ final class McpWireOrchestrator {
 				);
 			}
 
-			try {
-				$this->hydrate_inbound( $method, true, $schema, $message );
-			} catch ( \Throwable $throwable ) {
-				return array(
-					'context'          => $request_context,
-					'method'           => $method,
-					'id'               => null,
-					'notification'     => true,
-					'response'         => null,
-					'initializeParams' => null,
+			$extension_notification = $this->transport_context->mcp_server
+				->get_extension_registry()
+				->resolve_notification_handler( $method, $request_context );
+			if ( null !== $extension_notification ) {
+				$this->handle_extension_notification(
+					$extension_notification['extension_id'],
+					$extension_notification['handler'],
+					$method,
+					$schema,
+					$message,
+					$request_context,
+					$transport
 				);
 			}
 
@@ -296,20 +314,23 @@ final class McpWireOrchestrator {
 			);
 		}
 
-		if ( ! $this->allows_request( $selection, $method, $schema ) ) {
+		$is_core_request = $this->allows_core_request( $selection, $method, $schema );
+		if ( ! $is_core_request && ! $this->allows_request( $selection, $method, $schema, $request_context ) ) {
 			$error = McpErrorFactory::method_not_found( $id, $method );
 			return $this->failure( $this->hydrate_error( $error, $schema ), $method, $id, false, $request_context );
 		}
 
 		try {
-			$request = $this->hydrate_inbound( $method, false, $schema, $message );
+			$request = $this->hydrate_inbound( $method, false, $schema, $message, ! $is_core_request );
 		} catch ( \Throwable $throwable ) {
 			$error = McpErrorFactory::invalid_params( $id, $throwable->getMessage() );
 			return $this->failure( $this->hydrate_error( $error, $schema ), $method, $id, false, $request_context );
 		}
 
 		$params = $generic['params'] ?? array();
-		if ( is_array( $params ) && ( array_key_exists( 'requestState', $params ) || array_key_exists( 'inputResponses', $params ) )
+		if ( $is_core_request
+			&& is_array( $params )
+			&& ( array_key_exists( 'requestState', $params ) || array_key_exists( 'inputResponses', $params ) )
 			&& ( Schemas::V2026_07_28 !== $selection || 'tools/call' !== $method ) ) {
 			$error = McpErrorFactory::invalid_params( $id, 'Continuation parameters are supported only for direct MCP 2026-07-28 tool calls.' );
 			return $this->failure( $this->hydrate_error( $error, $schema ), $method, $id, false, $request_context );
@@ -319,9 +340,17 @@ final class McpWireOrchestrator {
 			$request,
 			$request_context,
 			$transport,
-			function ( $result ) use ( $method, $id, $schema, $selection ): Record {
-				if ( is_array( $result ) && isset( $result['error'] ) ) {
+			function ( $result ) use ( $method, $id, $schema, $selection, $is_core_request ): Record {
+				if ( $this->is_error_envelope( $result, $is_core_request ) ) {
 					return $this->hydrate_error( $result, $schema );
+				}
+
+				if ( ! $is_core_request ) {
+					$projected = Schemas::V2026_07_28 === $selection
+						? $this->project_2026_07_28_extension_result( $result, $schema )
+						: $this->hydrate_extension_result( $result, $schema );
+
+					return $this->hydrate_2025_11_25_success( $id, $projected, $schema );
 				}
 
 				$projected = Schemas::V2026_07_28 === $selection
@@ -352,15 +381,39 @@ final class McpWireOrchestrator {
 	}
 
 	/**
-	 * Whether one implemented request is available in the selected schema.
+	 * Whether one implemented core or offered extension request is available in the selected schema.
 	 *
-	 * @param string $revision Selected schema revision.
-	 * @param string $method Requested method name.
-	 * @param \WP\McpSchema\Schema $schema Catalog used to check protocol availability.
+	 * @param string                              $revision Selected schema revision.
+	 * @param string                              $method   Requested method name.
+	 * @param \WP\McpSchema\Schema                $schema   Catalog used to check protocol availability.
+	 * @param \WP\MCP\Core\McpRequestContext|null $context  Request context for offered extension lookup.
 	 *
-	 * @return bool Whether both the Adapter and catalog support the request.
+	 * @return bool Whether the Adapter supports the request on this context.
 	 */
-	private function allows_request( string $revision, string $method, Schema $schema ): bool {
+	private function allows_request( string $revision, string $method, Schema $schema, ?McpRequestContext $context = null ): bool {
+		if ( $this->allows_core_request( $revision, $method, $schema ) ) {
+			return true;
+		}
+
+		if ( null === $context ) {
+			return false;
+		}
+
+		return null !== $this->transport_context->mcp_server
+			->get_extension_registry()
+			->resolve_request_handler( $method, $context );
+	}
+
+	/**
+	 * Whether one implemented core request is available in the selected schema.
+	 *
+	 * @param string               $revision Selected schema revision.
+	 * @param string               $method   Requested method name.
+	 * @param \WP\McpSchema\Schema $schema   Catalog used to check protocol availability.
+	 *
+	 * @return bool Whether both the Adapter and catalog support the core request.
+	 */
+	private function allows_core_request( string $revision, string $method, Schema $schema ): bool {
 		$shared = array(
 			'tools/list',
 			'tools/call',
@@ -379,6 +432,81 @@ final class McpWireOrchestrator {
 			: in_array( $method, array( 'initialize', 'ping' ), true );
 
 		return $implemented && $schema->allowsClientRequest( $method );
+	}
+
+	/**
+	 * Hydrate and dispatch one inbound notification owned by an offered extension.
+	 *
+	 * Failures are logged and recorded through observability, while the transport
+	 * still answers with no body (HTTP 202 / silent STDIO) because the notification
+	 * was accepted.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param string                         $extension_id Extension identifier.
+	 * @param callable                       $handler      Notification handler callable.
+	 * @param string                         $method       Notification method name.
+	 * @param \WP\McpSchema\Schema           $schema       Selected schema catalog.
+	 * @param \stdClass                      $message      Decoded JSON-RPC message.
+	 * @param \WP\MCP\Core\McpRequestContext $context      Exact request context.
+	 * @param string                         $transport    Transport name.
+	 */
+	private function handle_extension_notification(
+		string $extension_id,
+		callable $handler,
+		string $method,
+		Schema $schema,
+		\stdClass $message,
+		McpRequestContext $context,
+		string $transport
+	): void {
+		$start_time = microtime( true );
+		$tags       = array(
+			'method'    => $method,
+			'transport' => $transport,
+			'server_id' => $this->transport_context->mcp_server->get_server_id(),
+			'revision'  => $context->revision(),
+			'extension' => $extension_id,
+			'status'    => 'success',
+		);
+
+		try {
+			$notification = $this->hydrate_inbound( $method, true, $schema, $message, true );
+			$outcome      = $handler( $notification, $context );
+			if ( is_wp_error( $outcome ) ) {
+				$tags['status']         = 'error';
+				$tags['failure_reason'] = $outcome->get_error_message();
+				$this->transport_context->error_handler->log(
+					'Extension notification handler returned WP_Error',
+					array(
+						'extension_id'  => $extension_id,
+						'method'        => $method,
+						'error_code'    => $outcome->get_error_code(),
+						'error_message' => $outcome->get_error_message(),
+					)
+				);
+			}
+		} catch ( \Throwable $throwable ) {
+			$tags['status']         = 'error';
+			$tags['error_type']     = get_class( $throwable );
+			$tags['failure_reason'] = $throwable->getMessage();
+			$this->transport_context->error_handler->log(
+				'Extension notification handler failed',
+				array(
+					'extension_id' => $extension_id,
+					'method'       => $method,
+					'exception'    => $throwable->getMessage(),
+				)
+			);
+		}
+
+		$duration = ( microtime( true ) - $start_time ) * 1000;
+		try {
+			$this->transport_context->observability_handler->record_event( 'mcp.notification', $tags, $duration );
+		} catch ( \Throwable $telemetry_error ) {
+			// A telemetry failure must not alter notification acknowledgement.
+			return;
+		}
 	}
 
 	/**
@@ -653,20 +781,107 @@ final class McpWireOrchestrator {
 			$result['ttlMs']      = 0;
 			$result['cacheScope'] = 'private';
 		}
+		$result['_meta'] = $this->with_2026_07_28_server_info( $result['_meta'] ?? array(), $schema );
+
+		return $this->hydrate_result( $method, $result, $schema );
+	}
+
+	/**
+	 * Apply exact 2026-07-28 projection for an extension method result.
+	 *
+	 * Preserves a `resultType` set by the handler and defaults to `complete`,
+	 * attaches `_meta["io.modelcontextprotocol/serverInfo"]`, and hydrates
+	 * through the generic `Result` record.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param mixed                $result Logical handler result.
+	 * @param \WP\McpSchema\Schema $schema Selected modern catalog.
+	 *
+	 * @return \WP\McpSchema\Record Projected generic result record.
+	 */
+	private function project_2026_07_28_extension_result( $result, Schema $schema ): Record {
+		if ( ! is_array( $result ) ) {
+			throw new \UnexpectedValueException( 'Handler result must be logical array data.' );
+		}
+
+		if ( ! array_key_exists( 'resultType', $result ) ) {
+			$result['resultType'] = 'complete';
+		}
+
+		$result['_meta'] = $this->with_2026_07_28_server_info( $result['_meta'] ?? array(), $schema );
+
+		return $schema->fromArray( Result::class, $result );
+	}
+
+	/**
+	 * Hydrate one logical extension method result through the generic `Result` record.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param mixed                $result Logical handler result.
+	 * @param \WP\McpSchema\Schema $schema Selected schema catalog.
+	 *
+	 * @return \WP\McpSchema\Record Generic result record.
+	 */
+	private function hydrate_extension_result( $result, Schema $schema ): Record {
+		if ( ! is_array( $result ) ) {
+			throw new \UnexpectedValueException( 'Handler result must be logical array data.' );
+		}
+
+		return $schema->fromArray( Result::class, $result );
+	}
+
+	/**
+	 * Validate provider `_meta` and attach 2026-07-28 `serverInfo`.
+	 *
+	 * @param mixed                $meta_data Logical or object `_meta` value.
+	 * @param \WP\McpSchema\Schema $schema    Selected modern catalog.
+	 *
+	 * @return \stdClass Serialized `ResultMetaObject` containing serverInfo.
+	 */
+	private function with_2026_07_28_server_info( $meta_data, Schema $schema ): \stdClass {
 		// Validate provider metadata before adding serverInfo: adding a string key to a
 		// list would turn it into an object, hiding the invalid shape from the schema.
-		$meta_data = $result['_meta'] ?? array();
-		$meta      = is_array( $meta_data )
+		$meta = is_array( $meta_data )
 			? $schema->fromArray( ResultMetaObject::class, $meta_data )
 			: $schema->fromValue( ResultMetaObject::class, $meta_data );
-		$meta      = $meta->jsonSerialize();
+		$meta = $meta->jsonSerialize();
 		$meta->{'io.modelcontextprotocol/serverInfo'} = array(
 			'name'    => $this->transport_context->mcp_server->get_server_name(),
 			'version' => $this->transport_context->mcp_server->get_server_version(),
 		);
-		$result['_meta']                              = $meta;
 
-		return $this->hydrate_result( $method, $result, $schema );
+		return $meta;
+	}
+
+	/**
+	 * Check whether a routed result is a JSON-RPC error envelope.
+	 *
+	 * Core handlers return error envelopes directly; extension handlers may
+	 * return arbitrary domain keys (including an `error` field), so extension
+	 * results are treated as error envelopes only when shaped like a JSON-RPC
+	 * error response from {@see McpErrorFactory::create_error_response()}.
+	 *
+	 * @param mixed $result          Routed handler result.
+	 * @param bool  $is_core_request Whether the request targeted a core method.
+	 *
+	 * @return bool
+	 *
+	 * @phpstan-assert-if-true array<string, mixed> $result
+	 */
+	private function is_error_envelope( $result, bool $is_core_request ): bool {
+		if ( ! is_array( $result ) || ! isset( $result['error'] ) ) {
+			return false;
+		}
+
+		if ( $is_core_request ) {
+			return true;
+		}
+
+		return '2.0' === ( $result['jsonrpc'] ?? null )
+			&& is_array( $result['error'] )
+			&& isset( $result['error']['code'], $result['error']['message'] );
 	}
 
 	/**
@@ -821,14 +1036,22 @@ final class McpWireOrchestrator {
 	/**
 	 * Hydrate one implemented inbound root without dynamic class strings.
 	 *
-	 * @param string $method Request or notification method.
-	 * @param bool $notification Whether the message is a notification.
-	 * @param \WP\McpSchema\Schema $schema Selected catalog.
-	 * @param \stdClass $message Original decoded object to hydrate.
+	 * @param string               $method       Request or notification method.
+	 * @param bool                 $notification Whether the message is a notification.
+	 * @param \WP\McpSchema\Schema $schema       Selected catalog.
+	 * @param \stdClass            $message      Original decoded object to hydrate.
+	 * @param bool                 $is_extension Whether the method belongs to a registered extension.
 	 *
 	 * @return \WP\McpSchema\Record Supported request or notification record.
 	 */
-	private function hydrate_inbound( string $method, bool $notification, Schema $schema, \stdClass $message ): Record {
+	private function hydrate_inbound( string $method, bool $notification, Schema $schema, \stdClass $message, bool $is_extension = false ): Record {
+		if ( $is_extension ) {
+			return $schema->fromValue(
+				$notification ? JSONRPCNotification::class : JSONRPCRequest::class,
+				$message
+			);
+		}
+
 		if (
 			in_array( $method, array( 'initialize', 'ping', 'notifications/initialized' ), true )
 			&& Schemas::V2025_11_25 !== $schema->version()

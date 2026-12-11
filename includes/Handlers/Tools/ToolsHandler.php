@@ -20,6 +20,8 @@ use WP\MCP\Infrastructure\Observability\FailureReason;
 use WP\McpSchema\Record\CallToolRequest;
 use WP\McpSchema\Record\InputRequests;
 use WP\McpSchema\Record\ListToolsRequest;
+use WP\McpSchema\Record\Tool;
+use WP\McpSchema\Schema;
 use WP\McpSchema\Schemas;
 
 /**
@@ -87,7 +89,176 @@ class ToolsHandler {
 			$this->mcp->get_error_handler()
 		);
 
+		$unoffered_extensions = $this->mcp->get_extension_registry()->unoffered_resource_extensions( $request_context );
+		if ( array() !== $unoffered_extensions ) {
+			$tools = $this->apply_unoffered_resource_extension_gating( $tools, $unoffered_extensions, $schema );
+		}
+
 		return array( 'tools' => $tools );
+	}
+
+	/**
+	 * Filter and strip tool `_meta` links owned by unoffered resource extensions.
+	 *
+	 * Runs after `mcp_adapter_tools_list` so a filter callback cannot re-expose
+	 * an unoffered extension's app-only tools or unservable resource links.
+	 * Preserves JSON object identity on untouched fields (such as empty
+	 * `inputSchema.properties`) when re-hydrating modified tool records.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param array<int|string, mixed>                                                                                                           $tools                Listed tools.
+	 * @param list<array{extension: \WP\MCP\Extensions\Contracts\McpResourceExtensionInterface, tool_meta_keys: list<string>}>                   $unoffered_extensions Unoffered resource extensions.
+	 * @param \WP\McpSchema\Schema                                                                                                               $schema               Selected schema catalog.
+	 *
+	 * @return list<mixed> Gated tool list.
+	 */
+	private function apply_unoffered_resource_extension_gating( array $tools, array $unoffered_extensions, Schema $schema ): array {
+		$current = array_values( $tools );
+		foreach ( $unoffered_extensions as $entry ) {
+			$extension      = $entry['extension'];
+			$tool_meta_keys = $entry['tool_meta_keys'];
+			$next           = array();
+
+			foreach ( $current as $tool ) {
+				$encoded = wp_json_encode( $tool );
+				if ( false === $encoded ) {
+					$next[] = $tool;
+					continue;
+				}
+
+				$tool_object = json_decode( $encoded, false );
+				$tool_array  = json_decode( $encoded, true );
+				if ( ! $tool_object instanceof \stdClass || ! is_array( $tool_array ) ) {
+					$next[] = $tool;
+					continue;
+				}
+
+				$filtered = $extension->filter_unoffered_tool( $tool_array );
+				if ( null === $filtered ) {
+					continue;
+				}
+
+				$changed = $filtered !== $tool_array;
+				if ( ! $changed ) {
+					$meta          = $tool_object->_meta ?? null;
+					$stripped_meta = false;
+					if ( $meta instanceof \stdClass ) {
+						foreach ( $tool_meta_keys as $key ) {
+							if ( ! property_exists( $meta, $key ) ) {
+								continue;
+							}
+
+							unset( $meta->{$key} );
+							$stripped_meta = true;
+						}
+						if ( $stripped_meta && array() === get_object_vars( $meta ) ) {
+							unset( $tool_object->_meta );
+						}
+					}
+
+					if ( ! $stripped_meta ) {
+						$next[] = $tool;
+						continue;
+					}
+
+					$next[] = $schema->fromValue( Tool::class, $tool_object );
+					continue;
+				}
+
+				$rebuilt = $this->rebuild_filtered_tool_object( $tool_object, $tool_array, $filtered, $tool_meta_keys );
+				$next[]  = $schema->fromValue( Tool::class, $rebuilt );
+			}
+
+			$current = $next;
+		}
+
+		return $current;
+	}
+
+	/**
+	 * Rebuild a `\stdClass` tool payload from a modified associative array while
+	 * keeping untouched fields' original JSON object identity and stripping
+	 * owned `_meta` keys.
+	 *
+	 * @param \stdClass            $original_object Original decoded tool object.
+	 * @param array<string, mixed> $original_array  Original associative tool array.
+	 * @param array<string, mixed> $filtered_array  Modified associative tool array.
+	 * @param list<string>         $strip_meta_keys Top-level `_meta` keys to strip.
+	 *
+	 * @return \stdClass
+	 */
+	private function rebuild_filtered_tool_object(
+		\stdClass $original_object,
+		array $original_array,
+		array $filtered_array,
+		array $strip_meta_keys
+	): \stdClass {
+		$rebuilt = new \stdClass();
+		foreach ( $filtered_array as $key => $value ) {
+			$string_key = (string) $key;
+			if ( '_meta' === $string_key ) {
+				if ( is_array( $value ) ) {
+					$meta          = new \stdClass();
+					$orig_meta_obj = ( $original_object->_meta ?? null ) instanceof \stdClass ? $original_object->_meta : null;
+					$orig_meta_arr = is_array( $original_array['_meta'] ?? null ) ? $original_array['_meta'] : array();
+					foreach ( $value as $meta_key => $meta_val ) {
+						$meta_name = (string) $meta_key;
+						if ( in_array( $meta_name, $strip_meta_keys, true ) ) {
+							continue;
+						}
+						if ( null !== $orig_meta_obj
+							&& property_exists( $orig_meta_obj, $meta_name )
+							&& array_key_exists( $meta_key, $orig_meta_arr )
+							&& $orig_meta_arr[ $meta_key ] === $meta_val ) {
+							$meta->{$meta_name} = $orig_meta_obj->{$meta_name};
+						} else {
+							$meta->{$meta_name} = self::to_json_value( $meta_val );
+						}
+					}
+					if ( array() !== get_object_vars( $meta ) ) {
+						$rebuilt->_meta = $meta;
+					}
+				} else {
+					$rebuilt->_meta = $value;
+				}
+				continue;
+			}
+
+			if ( property_exists( $original_object, $string_key )
+				&& array_key_exists( $key, $original_array )
+				&& $original_array[ $key ] === $value ) {
+				$rebuilt->{$string_key} = $original_object->{$string_key};
+				continue;
+			}
+
+			$rebuilt->{$string_key} = self::to_json_value( $value );
+		}
+
+		return $rebuilt;
+	}
+
+	/**
+	 * Convert associative arrays to `\stdClass` while keeping JSON lists as lists.
+	 *
+	 * @param mixed $value Logical PHP value.
+	 *
+	 * @return mixed JSON-object-preserving value.
+	 */
+	private static function to_json_value( $value ) {
+		if ( ! is_array( $value ) ) {
+			return $value;
+		}
+		if ( array() === $value || array_keys( $value ) === range( 0, count( $value ) - 1 ) ) {
+			return array_map( array( self::class, 'to_json_value' ), $value );
+		}
+
+		$object = new \stdClass();
+		foreach ( $value as $key => $item ) {
+			$object->{$key} = self::to_json_value( $item );
+		}
+
+		return $object;
 	}
 
 	/**

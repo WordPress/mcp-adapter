@@ -53,7 +53,20 @@ class ResourcesHandler {
 	public function list_resources( ListResourcesRequest $request, McpRequestContext $request_context ): array {
 		unset( $request );
 		$schema    = $request_context->schema();
-		$resources = array_values( $this->mcp->get_resources( $schema ) );
+		$resources = $this->mcp->get_resources( $schema );
+		$registry  = $this->mcp->get_extension_registry();
+		if ( $registry->has_resource_owners() ) {
+			$offered   = $this->mcp->offered_extensions( $request_context );
+			$resources = array_filter(
+				$resources,
+				static function ( $record ) use ( $registry, $offered ): bool {
+					$owner = $registry->resource_owner( $record->getUri() );
+
+					return null === $owner || isset( $offered[ $owner ] );
+				}
+			);
+		}
+		$resources = array_values( $resources );
 
 		/**
 		 * Filters the list of resources before returning to the client.
@@ -130,6 +143,11 @@ class ResourcesHandler {
 
 		$mcp_resource = $this->mcp->get_mcp_resource( $uri );
 		if ( ! $mcp_resource || ! $mcp_resource->is_available_for( $request_context->schema() ) ) {
+			return McpErrorFactory::resource_not_found( $request_id, $uri, $request_context->revision() );
+		}
+
+		$owner = $this->mcp->get_extension_registry()->resource_owner( $mcp_resource->get_uri() );
+		if ( null !== $owner && ! isset( $this->mcp->offered_extensions( $request_context )[ $owner ] ) ) {
 			return McpErrorFactory::resource_not_found( $request_id, $uri, $request_context->revision() );
 		}
 

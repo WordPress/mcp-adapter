@@ -21,8 +21,9 @@ use WP\MCP\Core\McpRequestContext;
  * the `initialize` result (2025-11-25 and the legacy revisions it serves) and
  * of the `server/discover` result (2026-07-28).
  *
- * Request handlers are not routed yet. A server refuses to register an
- * extension that returns request handlers.
+ * Extensions may also register custom JSON-RPC request handlers per negotiated
+ * protocol version through {@see get_request_handlers()}, and optionally own
+ * server-readable resources through {@see McpResourceExtensionInterface}.
  *
  * @experimental This interface may change or be removed in a minor release.
  *               See "Experimental APIs" in CONTRIBUTING.md.
@@ -90,9 +91,14 @@ interface McpExtensionInterface {
 	/**
 	 * Get the custom request handlers served on one protocol version.
 	 *
-	 * Keys are method names. Values are callables that receive the request
-	 * record and the request context. Routing for these methods is not
-	 * available yet, so return an empty array.
+	 * Keys are method names. Values are callables with signature
+	 * `callable( \WP\McpSchema\Record\JSONRPCRequest $request, \WP\MCP\Core\McpRequestContext $context ): array|\WP_Error`.
+	 * Method names must not collide with core MCP methods of the schema serving
+	 * that protocol version or with methods already registered by another
+	 * extension on the same server and protocol version.
+	 *
+	 * The server reads this map once per listed protocol version, when it
+	 * registers the extension.
 	 *
 	 * @experimental
 	 * @since n.e.x.t
