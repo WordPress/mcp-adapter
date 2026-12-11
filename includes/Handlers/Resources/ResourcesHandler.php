@@ -143,6 +143,16 @@ class ResourcesHandler {
 
 				if ( is_wp_error( $has_permission ) ) {
 					$error_message = $has_permission->get_error_message();
+
+					$this->mcp->get_error_handler()->log(
+						'Resource permission check failed',
+						array(
+							'uri'           => $uri,
+							'error_code'    => $has_permission->get_error_code(),
+							'error_message' => $has_permission->get_error_message(),
+							'error_data'    => $has_permission->get_error_data(),
+						)
+					);
 				}
 
 				return McpErrorFactory::permission_denied( $request_id, $error_message );
@@ -194,6 +204,7 @@ class ResourcesHandler {
 						'uri'           => $uri,
 						'error_code'    => $contents->get_error_code(),
 						'error_message' => $contents->get_error_message(),
+						'error_data'    => $contents->get_error_data(),
 					)
 				);
 

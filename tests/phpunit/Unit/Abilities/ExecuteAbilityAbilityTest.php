@@ -386,7 +386,7 @@ final class ExecuteAbilityAbilityTest extends TestCase {
 		$this->assertArrayHasKey( 'success', $result );
 		$this->assertArrayHasKey( 'error', $result );
 		$this->assertFalse( $result['success'] );
-		$this->assertStringContainsString( 'Test execution exception', $result['error'] );
+		$this->assertSame( 'The callback threw an exception.', $result['error'] );
 
 		// Clean up
 		wp_unregister_ability( 'test/exception-execution' );

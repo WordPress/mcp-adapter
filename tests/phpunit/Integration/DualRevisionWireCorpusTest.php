@@ -1729,17 +1729,20 @@ final class DualRevisionWireCorpusTest extends TestCase {
 				$this->assertSame( 200, $execute['status'], $version );
 				$this->assertTrue( $execute['data']['result']['isError'], $version );
 				$this->assertSame( 'text', $execute['data']['result']['content'][0]['type'], $version );
-				$this->assertStringContainsString( 'boom', $execute['data']['result']['content'][0]['text'], $version );
+				$this->assertSame( 'The callback threw an exception.', $execute['data']['result']['content'][0]['text'], $version );
+				$execute_log = end( DummyErrorHandler::$logs );
+				$this->assertSame( 'Tool execution returned WP_Error', $execute_log['message'], $version );
+				$this->assertStringContainsString( 'boom', $execute_log['context']['error_data']['exception_message'], $version );
 
 				$permission = $this->http_request_for( $version, 'tools/call', 83, array( 'name' => 'test-permission-exception' ) + $arguments, $session_id );
 				$this->assertSame( 200, $permission['status'], $version );
 				$this->assertTrue( $permission['data']['result']['isError'], $version );
-				$this->assertStringContainsString( 'nope', $permission['data']['result']['content'][0]['text'], $version );
+				$this->assertSame( 'The callback threw an exception.', $permission['data']['result']['content'][0]['text'], $version );
 
 				$resource = $this->http_request_for( $version, 'resources/read', 84, array( 'uri' => 'WordPress://test/resource-exception' ), $session_id );
 				$this->assertSame( 500, $resource['status'], $version );
 				$this->assertSame( McpErrorFactory::INTERNAL_ERROR, $resource['data']['error']['code'], $version );
-				$this->assertStringContainsString( 'Execute exception', $resource['data']['error']['message'], $version );
+				$this->assertSame( 'Internal error: The callback threw an exception.', $resource['data']['error']['message'], $version );
 
 				$prompt = $this->http_request_for(
 					$version,
@@ -1753,7 +1756,7 @@ final class DualRevisionWireCorpusTest extends TestCase {
 				);
 				$this->assertSame( 500, $prompt['status'], $version );
 				$this->assertSame( McpErrorFactory::INTERNAL_ERROR, $prompt['data']['error']['code'], $version );
-				$this->assertStringContainsString( 'Execute exception', $prompt['data']['error']['message'], $version );
+				$this->assertSame( 'Internal error: The callback threw an exception.', $prompt['data']['error']['message'], $version );
 			}
 		} finally {
 			wp_unregister_ability( 'test/resource-execute-exception' );

@@ -667,8 +667,10 @@ final class ComponentCompatibilityTest extends TestCase {
 		$permission_error = $permission_tool->check_permission( array() );
 		$this->assertInstanceOf( WP_Error::class, $execution_error );
 		$this->assertInstanceOf( WP_Error::class, $permission_error );
-		$this->assertStringContainsString( 'boom', $execution_error->get_error_message() );
-		$this->assertStringContainsString( 'nope', $permission_error->get_error_message() );
+		$this->assertSame( 'The callback threw an exception.', $execution_error->get_error_message() );
+		$this->assertSame( 'The callback threw an exception.', $permission_error->get_error_message() );
+		$this->assertStringContainsString( 'boom', $execution_error->get_error_data()['exception_message'] );
+		$this->assertStringContainsString( 'nope', $permission_error->get_error_data()['exception_message'] );
 		$this->assertSame( 'test/execute-exception', $execute_tool->get_adapter_meta()['ability'] );
 	}
 }

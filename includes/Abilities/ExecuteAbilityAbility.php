@@ -11,6 +11,8 @@ namespace WP\MCP\Abilities;
 
 use WP\MCP\Domain\Utils\AbilityArgumentNormalizer;
 use WP\MCP\Domain\Utils\AbilityPermissionChecker;
+use WP\MCP\Domain\Utils\ThrowableGuardTrait;
+use WP\MCP\Infrastructure\ErrorHandling\ErrorLogMcpErrorHandler;
 use WP_Error;
 
 /**
@@ -29,6 +31,7 @@ use WP_Error;
  */
 final class ExecuteAbilityAbility {
 	use McpAbilityHelperTrait;
+	use ThrowableGuardTrait;
 
 	/**
 	 * Register the ability.
@@ -128,28 +131,29 @@ final class ExecuteAbilityAbility {
 		// Empty {} from MCP is treated as null for abilities without input schema
 		$parameters = AbilityArgumentNormalizer::normalize( $ability, $parameters );
 
-		try {
-			// Execute the ability
-			$result = $ability->execute( $parameters );
+		$result = self::guard( 'mcp_execution_failed', static fn() => $ability->execute( $parameters ) );
 
-			// Check if the result is a WP_Error
-			if ( is_wp_error( $result ) ) {
-				return array(
-					'success' => false,
-					'error'   => $result->get_error_message(),
+		if ( is_wp_error( $result ) ) {
+			$error_data = $result->get_error_data();
+			if ( is_array( $error_data ) && isset( $error_data['exception_message'] ) ) {
+				// The result array has no place for the exception text, and a static ability
+				// callback cannot reach the calling server's error handler.
+				( new ErrorLogMcpErrorHandler() )->log(
+					'Ability execution threw an exception',
+					array( 'ability_name' => $ability_name ) + $error_data
 				);
 			}
 
 			return array(
-				'success' => true,
-				'data'    => $result,
-			);
-		} catch ( \Throwable $e ) {
-			return array(
 				'success' => false,
-				'error'   => $e->getMessage(),
+				'error'   => $result->get_error_message(),
 			);
 		}
+
+		return array(
+			'success' => true,
+			'data'    => $result,
+		);
 	}
 
 	/**

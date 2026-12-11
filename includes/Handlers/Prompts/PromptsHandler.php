@@ -100,7 +100,21 @@ class PromptsHandler {
 		try {
 			$permission = $mcp_prompt->check_permission( $arguments );
 			if ( true !== $permission ) {
-				$message = is_wp_error( $permission ) ? $permission->get_error_message() : 'Access denied for prompt: ' . $prompt_name;
+				$message = 'Access denied for prompt: ' . $prompt_name;
+				if ( is_wp_error( $permission ) ) {
+					$message = $permission->get_error_message();
+
+					$this->mcp->get_error_handler()->log(
+						'Prompt permission check failed',
+						array(
+							'prompt_name'   => $prompt_name,
+							'error_code'    => $permission->get_error_code(),
+							'error_message' => $permission->get_error_message(),
+							'error_data'    => $permission->get_error_data(),
+						)
+					);
+				}
+
 				return McpErrorFactory::permission_denied( $request_id, $message );
 			}
 
@@ -140,6 +154,7 @@ class PromptsHandler {
 						'prompt_name'   => $prompt_name,
 						'error_code'    => $result->get_error_code(),
 						'error_message' => $result->get_error_message(),
+						'error_data'    => $result->get_error_data(),
 					)
 				);
 

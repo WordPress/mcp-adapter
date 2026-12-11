@@ -60,6 +60,14 @@ Handlers receive a validated generated request record and `WP\MCP\Core\McpReques
 
 Custom HTTP transports should delegate to `HttpRequestHandler`. Other transports should call `McpWireOrchestrator::decode()` and `process()` before serializing the returned record. Do not route unvalidated method and parameter arrays directly.
 
+## Callback exceptions
+
+When an ability callback, a direct handler, a prompt builder, or a permission callback throws, the client receives the fixed text `The callback threw an exception.` The error keeps its usual form: a tool execution failure with `isError: true` for a tool, and a JSON-RPC error for a resource or a prompt. This applies on every supported WordPress version, including the versions where WordPress catches the exception itself and returns an `ability_callback_exception` error.
+
+The exception text is written for the site's developers, so it goes to the configured error handler as `exception_message` in the error data. For an ability run through `mcp-adapter/execute-ability`, it goes to the PHP error log.
+
+To give the client a message, return a `WP_Error` from the callback. Its message is returned to the client unchanged.
+
 ## Invalid handler results
 
 If a handler returns output that fails final schema validation, the client receives JSON-RPC error `-32603` with the message `Internal error: The server produced an invalid result.` This identifies a server-side response failure. It is separate from invalid client parameters and ordinary tool execution failures represented by `isError: true`.
