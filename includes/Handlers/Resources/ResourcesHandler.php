@@ -113,6 +113,7 @@ class ResourcesHandler {
 	public function read_resource( ReadResourceRequest $request, McpRequestContext $request_context ): array {
 		$params         = $request->getParams();
 		$request_id     = $request->getId();
+		$log_context    = $this->request_log_context( $this->mcp, $request_context, $request_id );
 		$uri            = $params->getUri();
 		$request_params = array( 'uri' => $params->getUri() );
 		$meta           = $params->getMeta();
@@ -151,7 +152,7 @@ class ResourcesHandler {
 							'error_code'    => $has_permission->get_error_code(),
 							'error_message' => $has_permission->get_error_message(),
 							'error_data'    => $has_permission->get_error_data(),
-						)
+						) + $log_context
 					);
 				}
 
@@ -205,7 +206,7 @@ class ResourcesHandler {
 						'error_code'    => $contents->get_error_code(),
 						'error_message' => $contents->get_error_message(),
 						'error_data'    => $contents->get_error_data(),
-					)
+					) + $log_context
 				);
 
 				return McpErrorFactory::internal_error( $request_id, $contents->get_error_message() );
@@ -227,7 +228,7 @@ class ResourcesHandler {
 				array(
 					'uri'       => $uri,
 					'exception' => $exception->getMessage(),
-				)
+				) + $log_context
 			);
 
 			return McpErrorFactory::internal_error( $request_id, 'Failed to read resource' );

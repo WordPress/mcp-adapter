@@ -112,6 +112,7 @@ class ToolsHandler {
 	public function call_tool( CallToolRequest $request, McpRequestContext $request_context ): array {
 		$request_params = $request->getParams();
 		$request_id     = $request->getId();
+		$log_context    = $this->request_log_context( $this->mcp, $request_context, $request_id );
 
 		try {
 			$tool_name = $request_params->getName();
@@ -123,7 +124,7 @@ class ToolsHandler {
 					'Tool not found',
 					array(
 						'tool_name' => $tool_name,
-					),
+					) + $log_context,
 					'warning'
 				);
 
@@ -160,7 +161,7 @@ class ToolsHandler {
 							'error_message'  => $permission->get_error_message(),
 							'error_data'     => $permission->get_error_data(),
 							'failure_reason' => FailureReason::PERMISSION_CHECK_FAILED,
-						)
+						) + $log_context
 					);
 				}
 
@@ -189,7 +190,8 @@ class ToolsHandler {
 
 			$result = ExecuteAbilityAbility::with_error_handler(
 				$this->mcp->get_error_handler(),
-				static fn() => $mcp_tool->execute( $args, $call_context )
+				static fn() => $mcp_tool->execute( $args, $call_context ),
+				$log_context
 			);
 
 			/**
@@ -243,7 +245,7 @@ class ToolsHandler {
 						'error_code'    => $result->get_error_code(),
 						'error_message' => $result->get_error_message(),
 						'error_data'    => $result->get_error_data(),
-					)
+					) + $log_context
 				);
 
 				return $this->create_error_result( $result->get_error_message() );
@@ -389,7 +391,7 @@ class ToolsHandler {
 				array(
 					'tool'      => $request_params->getName(),
 					'exception' => $exception->getMessage(),
-				)
+				) + $log_context
 			);
 
 			return McpErrorFactory::internal_error( $request_id, 'Failed to execute tool' );

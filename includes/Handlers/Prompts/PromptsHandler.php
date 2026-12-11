@@ -87,6 +87,7 @@ class PromptsHandler {
 	public function get_prompt( GetPromptRequest $request, McpRequestContext $request_context ): array {
 		$request_params = $request->getParams();
 		$request_id     = $request->getId();
+		$log_context    = $this->request_log_context( $this->mcp, $request_context, $request_id );
 		$prompt_name    = trim( $request_params->getName() );
 
 		$mcp_prompt = $this->mcp->get_mcp_prompt( $prompt_name );
@@ -111,7 +112,7 @@ class PromptsHandler {
 							'error_code'    => $permission->get_error_code(),
 							'error_message' => $permission->get_error_message(),
 							'error_data'    => $permission->get_error_data(),
-						)
+						) + $log_context
 					);
 				}
 
@@ -155,7 +156,7 @@ class PromptsHandler {
 						'error_code'    => $result->get_error_code(),
 						'error_message' => $result->get_error_message(),
 						'error_data'    => $result->get_error_data(),
-					)
+					) + $log_context
 				);
 
 				return McpErrorFactory::internal_error( $request_id, $result->get_error_message() );
@@ -170,7 +171,7 @@ class PromptsHandler {
 					'prompt_name' => $prompt_name,
 					'arguments'   => $arguments,
 					'error'       => $throwable->getMessage(),
-				)
+				) + $log_context
 			);
 
 			return McpErrorFactory::internal_error( $request_id, 'Prompt execution failed' );

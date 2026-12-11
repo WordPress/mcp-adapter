@@ -9,6 +9,8 @@ declare( strict_types=1 );
 
 namespace WP\MCP\Handlers;
 
+use WP\MCP\Core\McpRequestContext;
+use WP\MCP\Core\McpServer;
 use WP\MCP\Infrastructure\ErrorHandling\Contracts\McpErrorHandlerInterface;
 
 /**
@@ -83,5 +85,29 @@ trait HandlerHelperTrait {
 		);
 
 		return $original;
+	}
+
+	/**
+	 * Build request correlation fields for error handler logs.
+	 *
+	 * Matches the correlation keys RequestRouter attaches to observability events
+	 * so error logs can be correlated with request metrics.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param \WP\MCP\Core\McpServer         $server          MCP server handling the request.
+	 * @param \WP\MCP\Core\McpRequestContext $request_context Exact request context.
+	 * @param float|int|string|null          $request_id      JSON-RPC request ID, when present.
+	 *
+	 * @return array<string, mixed>
+	 */
+	protected function request_log_context( McpServer $server, McpRequestContext $request_context, $request_id ): array {
+		$transport_meta = $request_context->transport_metadata();
+
+		return array(
+			'server_id'  => $server->get_server_id(),
+			'request_id' => $request_id,
+			'session_id' => $transport_meta['session_id'] ?? null,
+		);
 	}
 }

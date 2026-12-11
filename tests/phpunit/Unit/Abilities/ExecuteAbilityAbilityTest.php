@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace WP\MCP\Tests\Unit\Abilities;
 
 use WP\MCP\Abilities\ExecuteAbilityAbility;
+use WP\MCP\Core\McpRequestContext;
 use WP\MCP\Handlers\Tools\ToolsHandler;
 use WP\MCP\Tests\Fixtures\DummyErrorHandler;
 use WP\MCP\Tests\TestCase;
@@ -434,7 +435,14 @@ final class ExecuteAbilityAbilityTest extends TestCase {
 				)
 			);
 
-			$response = $handler->call_tool( $request, $this->request_context( $server ) );
+			$request_context = new McpRequestContext(
+				$this->schema(),
+				new \stdClass(),
+				null,
+				'test',
+				array( 'session_id' => 'session-execute-ability' )
+			);
+			$response        = $handler->call_tool( $request, $request_context );
 
 			$this->assertTrue( $response['isError'] );
 			$this->assertSame( 'The callback threw an exception.', $response['content'][0]['text'] );
@@ -442,6 +450,9 @@ final class ExecuteAbilityAbilityTest extends TestCase {
 			$this->assertSame( 'Ability execution threw an exception', DummyErrorHandler::$logs[0]['message'] );
 			$this->assertSame( 'test/server-exception-execution', DummyErrorHandler::$logs[0]['context']['ability_name'] );
 			$this->assertStringContainsString( 'Server logged boom', DummyErrorHandler::$logs[0]['context']['exception_message'] );
+			$this->assertSame( $server->get_server_id(), DummyErrorHandler::$logs[0]['context']['server_id'] );
+			$this->assertSame( 11, DummyErrorHandler::$logs[0]['context']['request_id'] );
+			$this->assertSame( 'session-execute-ability', DummyErrorHandler::$logs[0]['context']['session_id'] );
 		} finally {
 			wp_unregister_ability( 'test/server-exception-execution' );
 		}
