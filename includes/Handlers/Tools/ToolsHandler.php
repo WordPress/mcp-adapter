@@ -134,46 +134,114 @@ class ToolsHandler {
 					continue;
 				}
 
-				$filtered = $extension->filter_unoffered_tool( $tool_array );
+				$tool_name = is_string( $tool_array['name'] ?? null ) ? $tool_array['name'] : '';
+				try {
+					$filtered = $extension->filter_unoffered_tool( $tool_array );
+				} catch ( \Throwable $throwable ) {
+					$this->mcp->get_error_handler()->log(
+						'Extension filter_unoffered_tool threw; omitting tool from tools/list',
+						array(
+							'extension_id' => $extension->get_id(),
+							'tool_name'    => $tool_name,
+							'error'        => $throwable->getMessage(),
+						),
+						'warning'
+					);
+					continue;
+				}
 				if ( null === $filtered ) {
 					continue;
 				}
 
-				$changed = $filtered !== $tool_array;
-				if ( ! $changed ) {
-					$meta          = $tool_object->_meta ?? null;
-					$stripped_meta = false;
-					if ( $meta instanceof \stdClass ) {
-						foreach ( $tool_meta_keys as $key ) {
-							if ( ! property_exists( $meta, $key ) ) {
-								continue;
-							}
-
-							unset( $meta->{$key} );
-							$stripped_meta = true;
-						}
-						if ( $stripped_meta && array() === get_object_vars( $meta ) ) {
-							unset( $tool_object->_meta );
-						}
+				if ( $filtered === $tool_array ) {
+					$stripped = $this->strip_owned_tool_meta( $tool, $tool_object, $tool_meta_keys, $schema, $extension->get_id(), $tool_name );
+					if ( null !== $stripped ) {
+						$next[] = $stripped;
 					}
-
-					if ( ! $stripped_meta ) {
-						$next[] = $tool;
-						continue;
-					}
-
-					$next[] = $schema->fromValue( Tool::class, $tool_object );
 					continue;
 				}
 
-				$rebuilt = $this->rebuild_filtered_tool_object( $tool_object, $tool_array, $filtered, $tool_meta_keys );
-				$next[]  = $schema->fromValue( Tool::class, $rebuilt );
+				try {
+					$rebuilt = $this->rebuild_filtered_tool_object( $tool_object, $tool_array, $filtered, $tool_meta_keys );
+					$next[]  = $schema->fromValue( Tool::class, $rebuilt );
+				} catch ( \Throwable $throwable ) {
+					$this->mcp->get_error_handler()->log(
+						'Extension filter_unoffered_tool returned an invalid tool; falling back to stripped original tool',
+						array(
+							'extension_id' => $extension->get_id(),
+							'tool_name'    => $tool_name,
+							'error'        => $throwable->getMessage(),
+						),
+						'warning'
+					);
+					$fallback = $this->strip_owned_tool_meta( $tool, $tool_object, $tool_meta_keys, $schema, $extension->get_id(), $tool_name );
+					if ( null !== $fallback ) {
+						$next[] = $fallback;
+					}
+				}
 			}
 
 			$current = $next;
 		}
 
 		return $current;
+	}
+
+	/**
+	 * Strip owned top-level `_meta` keys from an original tool object and re-hydrate if changed.
+	 *
+	 * @param mixed                $original_tool  Original tool record or value.
+	 * @param \stdClass            $tool_object    Decoded tool object preserving JSON objects.
+	 * @param list<string>         $tool_meta_keys Top-level `_meta` keys owned by the extension.
+	 * @param \WP\McpSchema\Schema $schema         Selected schema catalog.
+	 * @param string               $extension_id   Owning extension identifier for logging.
+	 * @param string               $tool_name      Tool name for logging.
+	 *
+	 * @return mixed|null Original or re-hydrated tool, or null when re-hydration fails.
+	 */
+	private function strip_owned_tool_meta(
+		$original_tool,
+		\stdClass $tool_object,
+		array $tool_meta_keys,
+		Schema $schema,
+		string $extension_id,
+		string $tool_name
+	) {
+		$meta          = $tool_object->_meta ?? null;
+		$stripped_meta = false;
+		if ( $meta instanceof \stdClass ) {
+			foreach ( $tool_meta_keys as $key ) {
+				if ( ! property_exists( $meta, $key ) ) {
+					continue;
+				}
+
+				unset( $meta->{$key} );
+				$stripped_meta = true;
+			}
+			if ( $stripped_meta && array() === get_object_vars( $meta ) ) {
+				unset( $tool_object->_meta );
+			}
+		}
+
+		if ( ! $stripped_meta ) {
+			return $original_tool;
+		}
+
+		try {
+			return $schema->fromValue( Tool::class, $tool_object );
+		} catch ( \Throwable $throwable ) {
+			$this->mcp->get_error_handler()->log(
+				'Failed to re-hydrate tool after stripping unoffered extension _meta; omitting tool',
+				array(
+					'extension_id' => $extension_id,
+					'tool_name'    => $tool_name,
+					'error'        => $throwable->getMessage(),
+				),
+				'warning'
+			);
+
+			return null;
+		}
 	}
 
 	/**

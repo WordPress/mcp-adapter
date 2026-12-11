@@ -786,6 +786,92 @@ final class McpExtensionsTest extends TestCase {
 	}
 
 	/**
+	 * A faulty unoffered resource extension cannot break tools/list: an invalid modified tool
+	 * falls back to the stripped original tool, and a throwing filter omits only that tool.
+	 */
+	public function test_faulty_unoffered_tool_filter_degrades_or_omits_without_breaking_tools_list(): void {
+		$bad_modify_tool = McpTool::fromArray(
+			array(
+				'name'        => 'bad-modify',
+				'description' => 'Triggers invalid tool return',
+				'inputSchema' => array(
+					'type'       => 'object',
+					'properties' => new \stdClass(),
+				),
+				'handler'     => static function (): array {
+					return array( 'ok' => true );
+				},
+				'permission'  => '__return_true',
+				'meta'        => array(
+					'ui'   => array( 'resourceUri' => 'ui://faulty/view.html' ),
+					'keep' => new \stdClass(),
+				),
+			)
+		);
+		$throws_tool     = McpTool::fromArray(
+			array(
+				'name'        => 'throws-filter',
+				'description' => 'Triggers exception in filter',
+				'inputSchema' => array( 'type' => 'object' ),
+				'handler'     => static function (): array {
+					return array( 'ok' => true );
+				},
+				'permission'  => '__return_true',
+				'meta'        => array(
+					'ui' => array( 'visibility' => array( 'app' ) ),
+				),
+			)
+		);
+		$healthy_tool    = McpTool::fromArray(
+			array(
+				'name'        => 'healthy-tool',
+				'description' => 'Unaffected tool',
+				'inputSchema' => array( 'type' => 'object' ),
+				'handler'     => static function (): array {
+					return array( 'ok' => true );
+				},
+				'permission'  => '__return_true',
+			)
+		);
+
+		$server = $this->makeServer( array( $bad_modify_tool, $throws_tool, $healthy_tool ) );
+		$this->assertTrue(
+			$server->register_extension(
+				new TestResourceExtension(
+					'com.example/faulty-ui',
+					array( Schemas::V2026_07_28 ),
+					array(),
+					array( 'ui' ),
+					static function ( array $tool ): ?array {
+						if ( 'bad-modify' === $tool['name'] ) {
+							return array( 'name' => 123 );
+						}
+						if ( 'throws-filter' === $tool['name'] ) {
+							throw new \RuntimeException( 'broken filter' );
+						}
+
+						return $tool;
+					},
+					static function () {
+						return null;
+					}
+				)
+			)
+		);
+
+		$http     = new HttpRequestHandler( $server->create_transport_context() );
+		$response = $this->post_modern_on( $http, 'tools/list', array() );
+
+		$this->assertSame( 200, $response['status'] );
+		$tools = json_decode( $response['json'], false )->result->tools;
+		$this->assertCount( 2, $tools );
+		$this->assertSame( 'bad-modify', $tools[0]->name );
+		$this->assertSame( '{"type":"object","properties":{}}', wp_json_encode( $tools[0]->inputSchema ) );
+		$this->assertSame( '{"keep":{}}', wp_json_encode( $tools[0]->_meta ) );
+		$this->assertSame( 'healthy-tool', $tools[1]->name );
+	}
+
+	/**
 	 * A legacy client's `{}` declares an extension and `[]` does not, on the handshake and on later requests.
 	 *
 	 * Both arrive as an empty PHP array once the message is associative, so this fails if the
