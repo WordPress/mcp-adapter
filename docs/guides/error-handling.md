@@ -54,6 +54,15 @@ McpErrorFactory::unsupported_protocol_version( $id, $requested, $supported );
 
 Request IDs may be strings, integers, or `null`. Protocol-facing code must pass the selected revision to `resource_not_found()` because MCP 2025 uses `-32002` and MCP 2026 uses `-32602`. Missing tools and prompts use standard Invalid Params (`-32602`) in both supported revisions.
 
+## Prompt argument errors
+
+`prompts/get` answers with Invalid Params (`-32602`) when the prompt rejects its arguments. This covers two cases:
+
+- The ability's input schema rejects the arguments. The Abilities API returns an `ability_invalid_input` error, and the adapter reports it as Invalid Params instead of Permission Denied (`-32008`).
+- The prompt returns a `WP_Error` whose data has `status` 400 or 422, for example `new WP_Error( 'invalid_focus', 'Invalid focus.', array( 'status' => 400 ) )`.
+
+Any other `WP_Error` returned by the prompt is reported as Internal Error (`-32603`), and a `WP_Error` from the `mcp_adapter_pre_prompt_get` filter stays Internal Error as well. Tools are not affected: `tools/call` reports these errors as a result with `isError: true`.
+
 ## Handler boundary
 
 Handlers receive a validated generated request record and `WP\MCP\Core\McpRequestContext`. They return logical result data or an error array. The selected schema constructs the final result and JSON-RPC response records.
