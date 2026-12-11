@@ -11,18 +11,22 @@ namespace WP\MCP\Tests\Integration;
 
 use WP\MCP\Core\McpRequestContext;
 use WP\MCP\Core\McpServer;
+use WP\MCP\Domain\Prompts\McpPrompt;
 use WP\MCP\Domain\Resources\McpResource;
 use WP\MCP\Domain\Tools\McpTool;
 use WP\MCP\Extensions\McpExtensionError;
+use WP\MCP\Extensions\McpToolCallInterception;
 use WP\MCP\Tests\Fixtures\DummyObservabilityHandler;
 use WP\MCP\Tests\Fixtures\TestExtension;
 use WP\MCP\Tests\Fixtures\TestResourceExtension;
+use WP\MCP\Tests\Fixtures\TestToolCallExtension;
 use WP\MCP\Tests\TestCase;
 use WP\MCP\Transport\Infrastructure\HttpRequestContext;
 use WP\MCP\Transport\Infrastructure\HttpRequestHandler;
 use WP\MCP\Transport\Infrastructure\McpWireOrchestrator;
 use WP\McpSchema\Record\JSONRPCNotification;
 use WP\McpSchema\Record\JSONRPCRequest;
+use WP\McpSchema\Record\Tool;
 use WP\McpSchema\Schemas;
 use WP_Error;
 use WP_REST_Request;
@@ -978,6 +982,720 @@ final class McpExtensionsTest extends TestCase {
 	}
 
 	/**
+	 * Client extension support helpers require JSON objects, preserve settings across
+	 * 2026-07-28 and 2025-11-25 sessions, and return defensive copies.
+	 */
+	public function test_client_extension_helpers_detect_objects_and_return_defensive_copies(): void {
+		$captured = array();
+		$record   = static function ( string $label, McpRequestContext $context ) use ( &$captured ): void {
+			$ui_settings = $context->client_extension_settings( 'io.modelcontextprotocol/ui' );
+			if ( null !== $ui_settings ) {
+				$ui_settings->mutated = true;
+			}
+
+			$captured[ $label ] = array(
+				'tasks'       => $context->client_supports_extension( 'io.modelcontextprotocol/tasks' ),
+				'tasks_value' => $context->client_extension_settings( 'io.modelcontextprotocol/tasks' ),
+				'ui'          => $context->client_supports_extension( 'io.modelcontextprotocol/ui' ),
+				'ui_value'    => $context->client_extension_settings( 'io.modelcontextprotocol/ui' ),
+				'bad'         => $context->client_supports_extension( 'com.example/bad' ),
+				'bad_value'   => $context->client_extension_settings( 'com.example/bad' ),
+				'absent'      => $context->client_supports_extension( 'com.example/absent' ),
+			);
+		};
+
+		$this->assertTrue(
+			$this->server->register_extension(
+				new TestExtension(
+					'com.example/probe',
+					array( Schemas::V2026_07_28, Schemas::V2025_11_25 ),
+					static function ( McpRequestContext $context ) use ( $record ): \stdClass {
+						$record( $context->protocol_version() . ':settings', $context );
+
+						return new \stdClass();
+					},
+					array(
+						'com.example/check' => static function ( JSONRPCRequest $request, McpRequestContext $context ) use ( $record ): array {
+							unset( $request );
+							$record( $context->protocol_version() . ':followup', $context );
+
+							return array( 'ok' => true );
+						},
+					)
+				)
+			)
+		);
+
+		$modern = $this->post_modern(
+			'com.example/check',
+			array(
+				'_meta' => array(
+					'io.modelcontextprotocol/clientCapabilities' => (object) array(
+						'extensions' => (object) array(
+							'io.modelcontextprotocol/tasks' => new \stdClass(),
+							'io.modelcontextprotocol/ui'    => (object) array( 'mimeTypes' => array( 'text/html;profile=mcp-app' ) ),
+						),
+					),
+				),
+			)
+		);
+		$this->assertSame( 200, $modern['status'] );
+
+		$init_raw = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"extensions":{"io.modelcontextprotocol/tasks":{},"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]},"com.example/bad":[]}},"clientInfo":{"name":"legacy","version":"1"}}}';
+		$init     = $this->http_post_raw( $init_raw );
+		$this->assertSame( 200, $init['status'] );
+		$session_id = $init['headers']['Mcp-Session-Id'];
+
+		$followup = $this->post_legacy( $session_id, 'com.example/check', array() );
+		$this->assertSame( 200, $followup['status'] );
+
+		foreach ( array( '2026-07-28:followup', '2025-11-25:settings', '2025-11-25:followup' ) as $label ) {
+			$this->assertTrue( $captured[ $label ]['tasks'], $label );
+			$this->assertSame( '{}', wp_json_encode( $captured[ $label ]['tasks_value'] ), $label );
+			$this->assertTrue( $captured[ $label ]['ui'], $label );
+			$this->assertSame( '{"mimeTypes":["text/html;profile=mcp-app"]}', $this->normalize_json( (string) wp_json_encode( $captured[ $label ]['ui_value'] ) ), $label );
+			$this->assertFalse( $captured[ $label ]['bad'], $label );
+			$this->assertNull( $captured[ $label ]['bad_value'], $label );
+			$this->assertFalse( $captured[ $label ]['absent'], $label );
+		}
+	}
+
+	/**
+	 * Tool-call interception runs on direct and ability-backed tools after permission
+	 * checks and pre-filters, returns validated extension results through generic Result,
+	 * emits -32021 when required, and skips execution when withheld.
+	 */
+	public function test_tool_call_interception_on_direct_and_ability_tools_with_extension_result_and_missing_capability(): void {
+		$direct_runs      = 0;
+		$result_filter_ok = 0;
+		$captured_calls   = array();
+
+		$direct_tool = McpTool::fromArray(
+			array(
+				'name'        => 'sync-or-task',
+				'description' => 'Direct tool that can run synchronously or as a task.',
+				'inputSchema' => array(
+					'type'       => 'object',
+					'properties' => array( 'value' => array( 'type' => 'string' ) ),
+				),
+				'handler'     => static function ( array $args ) use ( &$direct_runs ): array {
+					++$direct_runs;
+
+					return array( 'echo' => $args['value'] ?? '' );
+				},
+				'permission'  => static fn(): bool => true,
+			)
+		);
+		$task_only   = McpTool::fromArray(
+			array(
+				'name'        => 'task-only',
+				'description' => 'Direct tool that requires Tasks extension.',
+				'inputSchema' => array( 'type' => 'object' ),
+				'handler'     => static function () use ( &$direct_runs ): array {
+					++$direct_runs;
+
+					return array( 'unexpected' => true );
+				},
+				'permission'  => static fn(): bool => true,
+			)
+		);
+		$denied_tool = McpTool::fromArray(
+			array(
+				'name'        => 'denied-tool',
+				'description' => 'Permission-denied tool.',
+				'inputSchema' => array( 'type' => 'object' ),
+				'handler'     => static fn(): array => array( 'ok' => true ),
+				'permission'  => static fn(): bool => false,
+			)
+		);
+
+		$server = $this->makeServer( array( $direct_tool, $task_only, $denied_tool, 'test/always-allowed' ) );
+		$http   = new HttpRequestHandler( $server->create_transport_context() );
+
+		$this->assertTrue(
+			$server->register_extension(
+				new TestToolCallExtension(
+					'io.modelcontextprotocol/tasks',
+					array( Schemas::V2026_07_28 ),
+					array( 'tools/call' => array( 'task' ) ),
+					static function ( McpToolCallInterception $call ) use ( &$captured_calls ) {
+						$captured_calls[] = array(
+							'name'              => $call->tool_name(),
+							'is_ability_backed' => $call->is_ability_backed(),
+							'arguments'         => $call->arguments(),
+							'request_method'    => $call->request()->getMethod(),
+							'supports_tasks'    => $call->context()->client_supports_extension( 'io.modelcontextprotocol/tasks' ),
+							'tool_instance'     => $call->tool() instanceof McpTool,
+						);
+
+						if ( 'task-only' === $call->tool_name() && ! $call->context()->client_supports_extension( 'io.modelcontextprotocol/tasks' ) ) {
+							return McpExtensionError::missing_capability(
+								(object) array(
+									'extensions' => (object) array(
+										'io.modelcontextprotocol/tasks' => new \stdClass(),
+									),
+								),
+								'Tasks extension is required for task-only.'
+							);
+						}
+
+						if ( ! $call->context()->client_supports_extension( 'io.modelcontextprotocol/tasks' ) ) {
+							return null;
+						}
+
+						return array(
+							'resultType' => 'task',
+							'taskId'     => 'task-' . $call->tool_name(),
+							'status'     => 'working',
+						);
+					},
+					static function ( string $method, array $result ) {
+						if ( 'tools/call' === $method && isset( $result['taskId'], $result['status'] ) ) {
+							return true;
+						}
+
+						return new WP_Error( 'invalid_task_result', 'Task result missing required fields.' );
+					}
+				)
+			)
+		);
+
+		$pre_filter    = static function ( $args, string $tool_name ) {
+			if ( 'sync-or-task' === $tool_name && is_array( $args ) ) {
+				if ( 'block' === ( $args['value'] ?? null ) ) {
+					return new WP_Error( 'blocked', 'Blocked by pre-filter' );
+				}
+				$args['pre_filtered'] = 'yes';
+			}
+
+			return $args;
+		};
+		$result_filter = static function ( $result ) use ( &$result_filter_ok ) {
+			++$result_filter_ok;
+
+			return $result;
+		};
+
+		add_filter( 'mcp_adapter_pre_tool_call', $pre_filter, 10, 2 );
+		add_filter( 'mcp_adapter_tool_call_result', $result_filter, 10, 1 );
+		try {
+			$with_tasks_meta = array(
+				'io.modelcontextprotocol/clientCapabilities' => (object) array(
+					'extensions' => (object) array(
+						'io.modelcontextprotocol/tasks' => new \stdClass(),
+					),
+				),
+			);
+
+			// 1. Direct tool intercepted with CreateTaskResult (no content, no ttlMs/cacheScope, serverInfo added).
+			$direct_task = $this->post_modern_on(
+				$http,
+				'tools/call',
+				array(
+					'name'      => 'sync-or-task',
+					'arguments' => array( 'value' => 'hello' ),
+					'_meta'     => $with_tasks_meta,
+				),
+				array( 'Mcp-Name' => 'sync-or-task' )
+			);
+			$this->assertSame( 200, $direct_task['status'] );
+			$this->assertSame(
+				'{"jsonrpc":"2.0","id":10,"result":{"resultType":"task","taskId":"task-sync-or-task","status":"working","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"Srv","version":"0.0.1"}}}}',
+				$this->normalize_json( $direct_task['json'] )
+			);
+			$this->assertSame( 0, $direct_runs );
+			$this->assertSame( 0, $result_filter_ok );
+
+			// 2. Ability-backed tool intercepted with CreateTaskResult.
+			$ability_task = $this->post_modern_on(
+				$http,
+				'tools/call',
+				array(
+					'name'      => 'test-always-allowed',
+					'arguments' => new \stdClass(),
+					'_meta'     => $with_tasks_meta,
+				),
+				array( 'Mcp-Name' => 'test-always-allowed' )
+			);
+			$this->assertSame( 200, $ability_task['status'] );
+			$this->assertSame(
+				'{"jsonrpc":"2.0","id":10,"result":{"resultType":"task","taskId":"task-test-always-allowed","status":"working","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"Srv","version":"0.0.1"}}}}',
+				$this->normalize_json( $ability_task['json'] )
+			);
+
+			// 3. Client without Tasks calling task-only tool receives -32021 with HTTP 400.
+			$missing_cap = $this->post_modern_on(
+				$http,
+				'tools/call',
+				array(
+					'name'      => 'task-only',
+					'arguments' => new \stdClass(),
+				),
+				array( 'Mcp-Name' => 'task-only' )
+			);
+			$this->assertSame( 400, $missing_cap['status'] );
+			$this->assertSame(
+				'{"jsonrpc":"2.0","id":10,"error":{"code":-32021,"message":"Tasks extension is required for task-only.","data":{"requiredCapabilities":{"extensions":{"io.modelcontextprotocol/tasks":{}}}}}}',
+				$this->normalize_json( $missing_cap['json'] )
+			);
+			$this->assertSame( 0, $direct_runs );
+
+			// 4. Client without Tasks calling ordinary tool falls back to normal execution.
+			$sync_run = $this->post_modern_on(
+				$http,
+				'tools/call',
+				array(
+					'name'      => 'sync-or-task',
+					'arguments' => array( 'value' => 'sync' ),
+				),
+				array( 'Mcp-Name' => 'sync-or-task' )
+			);
+			$this->assertSame( 200, $sync_run['status'] );
+			$sync_decoded = json_decode( $sync_run['json'], true, 512, JSON_THROW_ON_ERROR );
+			$this->assertSame( 'complete', $sync_decoded['result']['resultType'] );
+			$this->assertSame( array( 'echo' => 'sync' ), $sync_decoded['result']['structuredContent'] );
+			$this->assertSame( 1, $direct_runs );
+			$this->assertSame( 1, $result_filter_ok );
+
+			// 5. Permission denied and pre-filter WP_Error stop before the interceptor runs.
+			$calls_before_guards = count( $captured_calls );
+			$denied              = $this->post_modern_on(
+				$http,
+				'tools/call',
+				array(
+					'name'      => 'denied-tool',
+					'arguments' => new \stdClass(),
+					'_meta'     => $with_tasks_meta,
+				),
+				array( 'Mcp-Name' => 'denied-tool' )
+			);
+			$this->assertSame( 200, $denied['status'] );
+			$blocked = $this->post_modern_on(
+				$http,
+				'tools/call',
+				array(
+					'name'      => 'sync-or-task',
+					'arguments' => array( 'value' => 'block' ),
+					'_meta'     => $with_tasks_meta,
+				),
+				array( 'Mcp-Name' => 'sync-or-task' )
+			);
+			$this->assertSame( 200, $blocked['status'] );
+			$this->assertSame( $calls_before_guards, count( $captured_calls ) );
+
+			// 6. Withholding the extension via mcp_adapter_server_capabilities skips interception entirely.
+			$withhold = static function ( array $capabilities ): array {
+				unset( $capabilities['extensions']['io.modelcontextprotocol/tasks'] );
+
+				return $capabilities;
+			};
+			add_filter( 'mcp_adapter_server_capabilities', $withhold );
+			try {
+				$when_withheld = $this->post_modern_on(
+					$http,
+					'tools/call',
+					array(
+						'name'      => 'sync-or-task',
+						'arguments' => array( 'value' => 'no-ext' ),
+						'_meta'     => $with_tasks_meta,
+					),
+					array( 'Mcp-Name' => 'sync-or-task' )
+				);
+			} finally {
+				remove_filter( 'mcp_adapter_server_capabilities', $withhold );
+			}
+			$this->assertSame( 200, $when_withheld['status'] );
+			$this->assertSame( 2, $direct_runs );
+			$this->assertSame( $calls_before_guards, count( $captured_calls ) );
+		} finally {
+			remove_filter( 'mcp_adapter_pre_tool_call', $pre_filter, 10 );
+			remove_filter( 'mcp_adapter_tool_call_result', $result_filter, 10 );
+		}
+
+		// Verify McpToolCallInterception carried distinct tool metadata and post-pre-filter args on both paths.
+		$this->assertSame( 'sync-or-task', $captured_calls[0]['name'] );
+		$this->assertFalse( $captured_calls[0]['is_ability_backed'] );
+		$this->assertSame(
+			array(
+				'value'        => 'hello',
+				'pre_filtered' => 'yes',
+			),
+			$captured_calls[0]['arguments']
+		);
+		$this->assertSame( 'tools/call', $captured_calls[0]['request_method'] );
+		$this->assertTrue( $captured_calls[0]['supports_tasks'] );
+		$this->assertTrue( $captured_calls[0]['tool_instance'] );
+
+		$this->assertSame( 'test-always-allowed', $captured_calls[1]['name'] );
+		$this->assertTrue( $captured_calls[1]['is_ability_backed'] );
+		$this->assertTrue( $captured_calls[1]['supports_tasks'] );
+	}
+
+	/**
+	 * Tool-call interception refuses results for undeclared clients, invalid results,
+	 * undeclared resultTypes, and non-protocol WP_Errors with -32603 and observability,
+	 * and registration rejects invalid, core, or duplicate resultTypes atomically.
+	 */
+	public function test_tool_call_interception_enforces_client_support_validation_and_declared_result_types(): void {
+		$mode = 'undeclared_client';
+		$tool = McpTool::fromArray(
+			array(
+				'name'        => 'guard-tool',
+				'description' => 'Tool for interception guard tests.',
+				'inputSchema' => array( 'type' => 'object' ),
+				'handler'     => static fn(): array => array( 'ok' => true ),
+				'permission'  => static fn(): bool => true,
+			)
+		);
+
+		$server = $this->makeServer( array( $tool ) );
+		$http   = new HttpRequestHandler( $server->create_transport_context() );
+
+		// Registration validation: core resultType and invalid shapes fail atomically.
+		$core_err = $server->register_extension(
+			new TestToolCallExtension(
+				'com.example/core-conflict',
+				array( Schemas::V2026_07_28 ),
+				array( 'tools/call' => array( 'complete' ) )
+			)
+		);
+		$this->assertWPError( $core_err );
+		$this->assertSame( 'mcp_extension_core_result_type_conflict', $core_err->get_error_code() );
+
+		$invalid_err = $server->register_extension(
+			new TestToolCallExtension(
+				'com.example/invalid-types',
+				array( Schemas::V2026_07_28 ),
+				array( 'tools/call' => array() )
+			)
+		);
+		$this->assertWPError( $invalid_err );
+		$this->assertSame( 'mcp_extension_invalid_result_types', $invalid_err->get_error_code() );
+
+		$this->assertTrue(
+			$server->register_extension(
+				new TestToolCallExtension(
+					'io.modelcontextprotocol/tasks',
+					array( Schemas::V2026_07_28 ),
+					array( 'tools/call' => array( 'task' ) ),
+					static function () use ( &$mode ) {
+						if ( 'undeclared_client' === $mode ) {
+							return array(
+								'resultType' => 'task',
+								'taskId'     => 't-1',
+							);
+						}
+						if ( 'invalid_result' === $mode ) {
+							return array( 'resultType' => 'task' );
+						}
+						if ( 'undeclared_type' === $mode ) {
+							return array(
+								'resultType' => 'other',
+								'taskId'     => 't-1',
+							);
+						}
+
+						return new WP_Error( 'plain_failure', 'Unexpected internal failure.' );
+					},
+					static function ( string $method, array $result ) {
+						unset( $method );
+
+						return isset( $result['taskId'] ) ? true : new WP_Error( 'missing_task_id', 'Missing taskId.' );
+					}
+				)
+			)
+		);
+
+		// Duplicate resultType on same protocol version and method is rejected atomically.
+		$dup_err = $server->register_extension(
+			new TestToolCallExtension(
+				'com.example/dup-task',
+				array( Schemas::V2026_07_28 ),
+				array( 'tools/call' => array( 'task' ) )
+			)
+		);
+		$this->assertWPError( $dup_err );
+		$this->assertSame( 'mcp_extension_duplicate_result_type', $dup_err->get_error_code() );
+
+		$with_tasks = array(
+			'io.modelcontextprotocol/clientCapabilities' => (object) array(
+				'extensions' => (object) array(
+					'io.modelcontextprotocol/tasks' => new \stdClass(),
+				),
+			),
+		);
+
+		$cases = array(
+			array(
+				'mode'            => 'undeclared_client',
+				'meta'            => array(),
+				'expected_reason' => 'client_extension_not_declared',
+			),
+			array(
+				'mode'            => 'invalid_result',
+				'meta'            => $with_tasks,
+				'expected_reason' => 'missing_task_id',
+			),
+			array(
+				'mode'            => 'undeclared_type',
+				'meta'            => $with_tasks,
+				'expected_reason' => 'undeclared_result_type',
+			),
+			array(
+				'mode'            => 'plain_error',
+				'meta'            => $with_tasks,
+				'expected_reason' => 'plain_failure',
+			),
+		);
+
+		foreach ( $cases as $case ) {
+			DummyObservabilityHandler::reset();
+			$mode   = $case['mode'];
+			$params = array(
+				'name'      => 'guard-tool',
+				'arguments' => new \stdClass(),
+			);
+			if ( array() !== $case['meta'] ) {
+				$params['_meta'] = $case['meta'];
+			}
+
+			$response = $this->post_modern_on( $http, 'tools/call', $params, array( 'Mcp-Name' => 'guard-tool' ) );
+			$this->assertSame( 500, $response['status'], $case['mode'] );
+			$decoded = json_decode( $response['json'], true, 512, JSON_THROW_ON_ERROR );
+			$this->assertSame( -32603, $decoded['error']['code'], $case['mode'] );
+
+			$events = array_values(
+				array_filter(
+					DummyObservabilityHandler::$events,
+					static fn( array $event ): bool => 'mcp.extension.tool_call_interception' === $event['event']
+				)
+			);
+			$this->assertCount( 1, $events, $case['mode'] );
+			$this->assertSame( $case['expected_reason'], $events[0]['tags']['failure_reason'], $case['mode'] );
+		}
+	}
+
+	/**
+	 * All three list filters receive McpRequestContext as a fourth argument while
+	 * preserving 1-argument and 3-argument callbacks on both revisions.
+	 */
+	public function test_list_filters_pass_request_context_as_fourth_arg_preserving_legacy_callbacks(): void {
+		$tool     = McpTool::fromArray(
+			array(
+				'name'        => 'ui-tool',
+				'description' => 'Tool enriched when client supports Apps.',
+				'inputSchema' => array( 'type' => 'object' ),
+				'handler'     => static fn(): array => array( 'ok' => true ),
+				'permission'  => static fn(): bool => true,
+			)
+		);
+		$resource = McpResource::fromArray(
+			array(
+				'uri'        => 'docs://readme',
+				'name'       => 'Readme',
+				'mimeType'   => 'text/plain',
+				'handler'    => static fn(): string => 'hi',
+				'permission' => static fn(): bool => true,
+			)
+		);
+		$prompt   = McpPrompt::fromArray(
+			array(
+				'name'        => 'greet',
+				'description' => 'Greeting prompt',
+				'handler'     => static fn(): array => array( 'text' => 'hello' ),
+				'permission'  => static fn(): bool => true,
+			)
+		);
+
+		$server = $this->makeServer( array( $tool ), array( $resource ), array( $prompt ) );
+		$http   = new HttpRequestHandler( $server->create_transport_context() );
+
+		$seen = array(
+			'one_arg'   => 0,
+			'three_arg' => 0,
+			'contexts'  => array(),
+		);
+
+		$tools_one = static function ( array $items ) use ( &$seen ): array {
+			++$seen['one_arg'];
+
+			return $items;
+		};
+		$tools_3   = static function ( array $items, McpServer $srv, \WP\McpSchema\Schema $schema ) use ( &$seen ): array {
+			unset( $srv, $schema );
+			++$seen['three_arg'];
+
+			return $items;
+		};
+		$tools_4   = static function ( array $items, McpServer $srv, \WP\McpSchema\Schema $schema, McpRequestContext $context ) use ( &$seen ): array {
+			unset( $srv );
+			$seen['contexts']['tools'][] = $context->protocol_version();
+			if ( ! $context->client_supports_extension( 'io.modelcontextprotocol/ui' ) ) {
+				return $items;
+			}
+
+			return array_map(
+				static function ( Tool $record ) use ( $schema ): Tool {
+					$raw        = json_decode( (string) wp_json_encode( $record ), false, 512, JSON_THROW_ON_ERROR );
+					$raw->_meta = (object) array( 'ui' => (object) array( 'resourceUri' => 'ui://app/panel' ) );
+
+					return $schema->fromValue( Tool::class, $raw );
+				},
+				$items
+			);
+		};
+		$res_4     = static function ( array $items, McpServer $srv, \WP\McpSchema\Schema $schema, McpRequestContext $context ) use ( &$seen ): array {
+			unset( $srv, $schema );
+			$seen['contexts']['resources'][] = $context->protocol_version();
+
+			return $items;
+		};
+		$prompts_4 = static function ( array $items, McpServer $srv, \WP\McpSchema\Schema $schema, McpRequestContext $context ) use ( &$seen ): array {
+			unset( $srv, $schema );
+			$seen['contexts']['prompts'][] = $context->protocol_version();
+
+			return $items;
+		};
+
+		add_filter( 'mcp_adapter_tools_list', $tools_one, 10, 1 );
+		add_filter( 'mcp_adapter_tools_list', $tools_3, 10, 3 );
+		add_filter( 'mcp_adapter_tools_list', $tools_4, 10, 4 );
+		add_filter( 'mcp_adapter_resources_list', $res_4, 10, 4 );
+		add_filter( 'mcp_adapter_prompts_list', $prompts_4, 10, 4 );
+		try {
+			$plain_tools = $this->post_modern_on( $http, 'tools/list', array() );
+			$this->assertSame( 200, $plain_tools['status'] );
+			$plain_decoded = json_decode( $plain_tools['json'], true, 512, JSON_THROW_ON_ERROR );
+			$this->assertArrayNotHasKey( '_meta', $plain_decoded['result']['tools'][0] );
+
+			$ui_tools = $this->post_modern_on(
+				$http,
+				'tools/list',
+				array(
+					'_meta' => array(
+						'io.modelcontextprotocol/clientCapabilities' => (object) array(
+							'extensions' => (object) array(
+								'io.modelcontextprotocol/ui' => new \stdClass(),
+							),
+						),
+					),
+				)
+			);
+			$this->assertSame( 200, $ui_tools['status'] );
+			$ui_decoded = json_decode( $ui_tools['json'], true, 512, JSON_THROW_ON_ERROR );
+			$this->assertSame(
+				array( 'ui' => array( 'resourceUri' => 'ui://app/panel' ) ),
+				$ui_decoded['result']['tools'][0]['_meta']
+			);
+
+			$this->assertSame( 200, $this->post_modern_on( $http, 'resources/list', array() )['status'] );
+			$this->assertSame( 200, $this->post_modern_on( $http, 'prompts/list', array() )['status'] );
+
+			$session_id = $this->start_legacy_session_on( $http, Schemas::V2025_11_25 );
+			$this->assertSame( 200, $this->post_legacy_on( $http, $session_id, 'tools/list', array() )['status'] );
+			$this->assertSame( 200, $this->post_legacy_on( $http, $session_id, 'resources/list', array() )['status'] );
+			$this->assertSame( 200, $this->post_legacy_on( $http, $session_id, 'prompts/list', array() )['status'] );
+		} finally {
+			remove_filter( 'mcp_adapter_tools_list', $tools_one, 10 );
+			remove_filter( 'mcp_adapter_tools_list', $tools_3, 10 );
+			remove_filter( 'mcp_adapter_tools_list', $tools_4, 10 );
+			remove_filter( 'mcp_adapter_resources_list', $res_4, 10 );
+			remove_filter( 'mcp_adapter_prompts_list', $prompts_4, 10 );
+		}
+
+		$this->assertSame( 3, $seen['one_arg'] );
+		$this->assertSame( 3, $seen['three_arg'] );
+		$this->assertSame( array( '2026-07-28', '2026-07-28', '2025-11-25' ), $seen['contexts']['tools'] );
+		$this->assertSame( array( '2026-07-28', '2025-11-25' ), $seen['contexts']['resources'] );
+		$this->assertSame( array( '2026-07-28', '2025-11-25' ), $seen['contexts']['prompts'] );
+	}
+
+	/**
+	 * Custom methods declaring an Mcp-Name parameter enforce the header on 2026-07-28 HTTP
+	 * only when the owning extension is offered, and invalid declarations fail atomically.
+	 */
+	public function test_name_param_extension_validates_mcp_name_header_on_2026_only(): void {
+		$invalid = $this->server->register_extension(
+			new TestToolCallExtension(
+				'com.example/bad-name-param',
+				array( Schemas::V2026_07_28 ),
+				array(),
+				null,
+				null,
+				null,
+				array(
+					'tasks/get' => static fn(): array => array( 'status' => 'working' ),
+				),
+				array( 'tasks/get' => '' )
+			)
+		);
+		$this->assertWPError( $invalid );
+		$this->assertSame( 'mcp_extension_invalid_name_param', $invalid->get_error_code() );
+
+		$this->assertTrue(
+			$this->server->register_extension(
+				new TestToolCallExtension(
+					'io.modelcontextprotocol/tasks',
+					array( Schemas::V2026_07_28 ),
+					array(),
+					null,
+					null,
+					null,
+					array(
+						'tasks/get' => static function ( JSONRPCRequest $request ): array {
+							$params = $request->getParams();
+							$id     = $params instanceof \stdClass ? ( $params->taskId ?? '' ) : '';
+
+							return array(
+								'taskId' => $id,
+								'status' => 'working',
+							);
+						},
+					),
+					array( 'tasks/get' => 'taskId' )
+				)
+			)
+		);
+
+		$missing_header = $this->post_modern( 'tasks/get', array( 'taskId' => 'task-42' ) );
+		$this->assertSame( 400, $missing_header['status'] );
+		$this->assertSame( -32020, json_decode( $missing_header['json'], true, 512, JSON_THROW_ON_ERROR )['error']['code'] );
+
+		$wrong_header = $this->post_modern( 'tasks/get', array( 'taskId' => 'task-42' ), array( 'Mcp-Name' => 'task-99' ) );
+		$this->assertSame( 400, $wrong_header['status'] );
+		$this->assertSame( -32020, json_decode( $wrong_header['json'], true, 512, JSON_THROW_ON_ERROR )['error']['code'] );
+
+		$matching_header = $this->post_modern( 'tasks/get', array( 'taskId' => 'task-42' ), array( 'Mcp-Name' => 'task-42' ) );
+		$this->assertSame( 200, $matching_header['status'] );
+		$this->assertSame(
+			'{"jsonrpc":"2.0","id":10,"result":{"taskId":"task-42","status":"working","resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"Srv","version":"0.0.1"}}}}',
+			$this->normalize_json( $matching_header['json'] )
+		);
+
+		$base64_header = $this->post_modern(
+			'tasks/get',
+			array( 'taskId' => 'task-42' ),
+			array( 'Mcp-Name' => '=?base64?' . base64_encode( 'task-42' ) . '?=' )
+		);
+		$this->assertSame( 200, $base64_header['status'] );
+
+		// When withheld, return -32601 Method not found rather than leaking via -32020 Header mismatch.
+		$withhold = static function ( array $capabilities ): array {
+			unset( $capabilities['extensions']['io.modelcontextprotocol/tasks'] );
+
+			return $capabilities;
+		};
+		add_filter( 'mcp_adapter_server_capabilities', $withhold );
+		try {
+			$when_withheld = $this->post_modern( 'tasks/get', array( 'taskId' => 'task-42' ) );
+		} finally {
+			remove_filter( 'mcp_adapter_server_capabilities', $withhold );
+		}
+		$this->assertSame( 404, $when_withheld['status'] );
+		$this->assertSame( -32601, json_decode( $when_withheld['json'], true, 512, JSON_THROW_ON_ERROR )['error']['code'] );
+	}
+
+	/**
 	 * Send one 2026-07-28 JSON-RPC request to the default test server.
 	 *
 	 * @param string                $method  Method name.
@@ -1131,7 +1849,7 @@ final class McpExtensionsTest extends TestCase {
 					'jsonrpc' => '2.0',
 					'id'      => 11,
 					'method'  => $method,
-					'params'  => $params,
+					'params'  => array() === $params ? new \stdClass() : $params,
 				)
 			),
 			array(

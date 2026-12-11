@@ -128,6 +128,51 @@ final class McpRequestContext {
 	}
 
 	/**
+	 * Whether the client declared support for an MCP extension on this request.
+	 *
+	 * Returns true only when `client_capabilities()->extensions` is an object
+	 * containing `$id` mapped to a JSON object (`\stdClass`). On 2026-07-28
+	 * this reflects the request's `_meta` capabilities; on 2025-11-25 and
+	 * earlier it reflects the normalized `initialize` capabilities.
+	 *
+	 * @experimental This method may change or be removed in a minor release.
+	 *               See "Experimental APIs" in CONTRIBUTING.md.
+	 * @since n.e.x.t
+	 *
+	 * @param string $id Vendor-prefixed extension identifier.
+	 */
+	public function client_supports_extension( string $id ): bool {
+		$extensions = $this->client_capabilities->extensions ?? null;
+
+		return $extensions instanceof \stdClass
+			&& property_exists( $extensions, $id )
+			&& $extensions->{$id} instanceof \stdClass;
+	}
+
+	/**
+	 * Get a defensive copy of the client's settings object for an MCP extension.
+	 *
+	 * Returns null when the client did not declare `$id` or its entry is not a
+	 * JSON object.
+	 *
+	 * @experimental This method may change or be removed in a minor release.
+	 *               See "Experimental APIs" in CONTRIBUTING.md.
+	 * @since n.e.x.t
+	 *
+	 * @param string $id Vendor-prefixed extension identifier.
+	 *
+	 * @return \stdClass|null Client extension settings copy, or null when not declared.
+	 */
+	public function client_extension_settings( string $id ): ?\stdClass {
+		$extensions = $this->client_capabilities->extensions ?? null;
+		if ( ! $extensions instanceof \stdClass || ! property_exists( $extensions, $id ) || ! $extensions->{$id} instanceof \stdClass ) {
+			return null;
+		}
+
+		return self::copy_object( $extensions->{$id} );
+	}
+
+	/**
 	 * Get a defensive copy of client identity.
 	 *
 	 * @since 0.7.0

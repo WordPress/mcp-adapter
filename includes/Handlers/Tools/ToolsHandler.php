@@ -12,8 +12,11 @@ namespace WP\MCP\Handlers\Tools;
 use WP\MCP\Core\McpRequestContext;
 use WP\MCP\Core\McpServer;
 use WP\MCP\Domain\Tools\McpInputRequired;
+use WP\MCP\Domain\Tools\McpTool;
 use WP\MCP\Domain\Tools\McpToolCallContext;
 use WP\MCP\Domain\Utils\ContentBlockHelper;
+use WP\MCP\Extensions\McpExtensionError;
+use WP\MCP\Extensions\McpToolCallInterception;
 use WP\MCP\Handlers\HandlerHelperTrait;
 use WP\MCP\Infrastructure\ErrorHandling\McpErrorFactory;
 use WP\MCP\Infrastructure\Observability\FailureReason;
@@ -23,6 +26,7 @@ use WP\McpSchema\Record\ListToolsRequest;
 use WP\McpSchema\Record\Tool;
 use WP\McpSchema\Schema;
 use WP\McpSchema\Schemas;
+use WP_Error;
 
 /**
  * Handles tools-related MCP methods.
@@ -77,13 +81,15 @@ class ToolsHandler {
 		 * or reorder the tools list.
 		 *
 		 * @since 0.5.0
+		 * @since n.e.x.t Added `$context`.
 		 *
-		 * @param array<\WP\McpSchema\Record\Tool> $tools  Array of Tool records.
-		 * @param \WP\MCP\Core\McpServer                     $server The MCP server instance.
-		 * @param \WP\McpSchema\Schema                        $schema Selected schema.
+		 * @param array<\WP\McpSchema\Record\Tool> $tools   Array of Tool records.
+		 * @param \WP\MCP\Core\McpServer           $server  The MCP server instance.
+		 * @param \WP\McpSchema\Schema             $schema  Selected schema.
+		 * @param \WP\MCP\Core\McpRequestContext   $context Exact request context.
 		 */
 		$tools = $this->validate_filtered_list(
-			apply_filters( 'mcp_adapter_tools_list', $tools, $this->mcp, $schema ),
+			apply_filters( 'mcp_adapter_tools_list', $tools, $this->mcp, $schema, $request_context ),
 			$tools,
 			'mcp_adapter_tools_list',
 			$this->mcp->get_error_handler()
@@ -425,6 +431,18 @@ class ToolsHandler {
 				return $this->create_error_result( $args->get_error_message() );
 			}
 
+			$intercepted = $this->intercept_tool_call(
+				$tool_name,
+				$mcp_tool,
+				is_array( $args ) ? $args : array(),
+				$request,
+				$request_context,
+				$request_id
+			);
+			if ( null !== $intercepted ) {
+				return $intercepted;
+			}
+
 			$result = $mcp_tool->execute( $args, $call_context );
 
 			/**
@@ -629,6 +647,199 @@ class ToolsHandler {
 
 			return McpErrorFactory::internal_error( $request_id, 'Failed to execute tool' );
 		}
+	}
+
+	/**
+	 * Run offered tool-call extension interceptors before executing the tool.
+	 *
+	 * Runs whenever an extension implementing `McpToolCallExtensionInterface` is
+	 * in `offered_extensions()`, even when the client did not declare it, so the
+	 * extension can return `-32021` via `McpExtensionError::missing_capability()`.
+	 * Refuses extension results for clients that did not declare the extension,
+	 * validates returned results through `validate_result()`, and enforces
+	 * declared `resultType` values.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param string                               $tool_name       Resolved tool name.
+	 * @param \WP\MCP\Domain\Tools\McpTool         $mcp_tool        Resolved tool component.
+	 * @param array<string, mixed>                 $args            Arguments after `mcp_adapter_pre_tool_call`.
+	 * @param \WP\McpSchema\Record\CallToolRequest $request         Validated request record.
+	 * @param \WP\MCP\Core\McpRequestContext       $request_context Exact request context.
+	 * @param string|int|float|null                $request_id      JSON-RPC request identifier.
+	 *
+	 * @return array<string, mixed>|null Extension result or JSON-RPC error envelope, or null to run the tool normally.
+	 */
+	private function intercept_tool_call(
+		string $tool_name,
+		McpTool $mcp_tool,
+		array $args,
+		CallToolRequest $request,
+		McpRequestContext $request_context,
+		$request_id
+	): ?array {
+		$extensions = $this->mcp->get_extension_registry()->offered_tool_call_extensions( $request_context );
+		if ( array() === $extensions ) {
+			return null;
+		}
+
+		$interception = new McpToolCallInterception( $tool_name, $mcp_tool, $args, $request, $request_context );
+
+		foreach ( $extensions as $entry ) {
+			$extension_id  = $entry['extension_id'];
+			$extension     = $entry['extension'];
+			$allowed_types = $entry['result_types'];
+
+			try {
+				$intercepted = $extension->intercept_tool_call( $interception );
+			} catch ( \Throwable $throwable ) {
+				return $this->tool_call_interception_internal_error(
+					$request_id,
+					$extension_id,
+					$tool_name,
+					'interception_exception',
+					'Extension tool-call interceptor threw',
+					$throwable->getMessage()
+				);
+			}
+
+			if ( null === $intercepted ) {
+				continue;
+			}
+
+			if ( $intercepted instanceof WP_Error ) {
+				$protocol_error = McpExtensionError::to_error_response( $request_id, $intercepted );
+				if ( null !== $protocol_error ) {
+					return $protocol_error;
+				}
+
+				$code = (string) $intercepted->get_error_code();
+
+				return $this->tool_call_interception_internal_error(
+					$request_id,
+					$extension_id,
+					$tool_name,
+					'' !== $code ? $code : 'wp_error',
+					'Extension tool-call interceptor returned WP_Error',
+					$intercepted->get_error_message()
+				);
+			}
+
+			if ( ! is_array( $intercepted ) ) {
+				return $this->tool_call_interception_internal_error(
+					$request_id,
+					$extension_id,
+					$tool_name,
+					'invalid_interception_return',
+					'Extension tool-call interceptor returned an invalid value',
+					'Extension tool-call interceptor must return an array, WP_Error, or null.'
+				);
+			}
+
+			if ( ! $request_context->client_supports_extension( $extension_id ) ) {
+				return $this->tool_call_interception_internal_error(
+					$request_id,
+					$extension_id,
+					$tool_name,
+					'client_extension_not_declared',
+					'Extension returned a tool-call result for a client that did not declare the extension',
+					'Extension cannot return a custom result for a client that did not declare it.'
+				);
+			}
+
+			try {
+				$validation = $extension->validate_result( 'tools/call', $intercepted );
+			} catch ( \Throwable $throwable ) {
+				return $this->tool_call_interception_internal_error(
+					$request_id,
+					$extension_id,
+					$tool_name,
+					'validation_exception',
+					'Extension validate_result threw',
+					$throwable->getMessage()
+				);
+			}
+
+			if ( true !== $validation ) {
+				$message = $validation instanceof WP_Error ? $validation->get_error_message() : 'Extension result validation failed.';
+				$code    = $validation instanceof WP_Error ? (string) $validation->get_error_code() : '';
+				$reason  = '' !== $code ? $code : 'invalid_extension_result';
+
+				return $this->tool_call_interception_internal_error(
+					$request_id,
+					$extension_id,
+					$tool_name,
+					$reason,
+					'Extension tool-call result failed validation',
+					$message
+				);
+			}
+
+			$result_type = $intercepted['resultType'] ?? null;
+			if ( ! is_string( $result_type ) || ! in_array( $result_type, $allowed_types, true ) ) {
+				return $this->tool_call_interception_internal_error(
+					$request_id,
+					$extension_id,
+					$tool_name,
+					'undeclared_result_type',
+					'Extension returned an undeclared resultType for tools/call',
+					'Extension returned a resultType not declared in get_result_types() for tools/call.'
+				);
+			}
+
+			return $intercepted;
+		}
+
+		return null;
+	}
+
+	/**
+	 * Log, record observability, and return `-32603` for a failed tool-call interception.
+	 *
+	 * @param string|int|float|null $request_id     JSON-RPC request identifier.
+	 * @param string                $extension_id   Extension identifier.
+	 * @param string                $tool_name      Tool name.
+	 * @param string                $failure_reason Machine-readable failure reason.
+	 * @param string                $log_message    Log message.
+	 * @param string                $details        Error details.
+	 *
+	 * @return array<string, mixed> JSON-RPC internal error envelope.
+	 */
+	private function tool_call_interception_internal_error(
+		$request_id,
+		string $extension_id,
+		string $tool_name,
+		string $failure_reason,
+		string $log_message,
+		string $details
+	): array {
+		$this->mcp->get_error_handler()->log(
+			$log_message,
+			array(
+				'extension_id'   => $extension_id,
+				'tool_name'      => $tool_name,
+				'failure_reason' => $failure_reason,
+				'error'          => $details,
+			)
+		);
+
+		try {
+			$this->mcp->get_observability_handler()->record_event(
+				'mcp.extension.tool_call_interception',
+				array(
+					'status'         => 'error',
+					'extension_id'   => $extension_id,
+					'tool_name'      => $tool_name,
+					'server_id'      => $this->mcp->get_server_id(),
+					'failure_reason' => $failure_reason,
+				)
+			);
+		} catch ( \Throwable $telemetry_error ) {
+			// A telemetry failure must not replace the protocol error response.
+			unset( $telemetry_error );
+		}
+
+		return McpErrorFactory::internal_error( $request_id, $details );
 	}
 
 	/**

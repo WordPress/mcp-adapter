@@ -340,12 +340,13 @@ final class McpWireOrchestrator {
 			$request,
 			$request_context,
 			$transport,
-			function ( $result ) use ( $method, $id, $schema, $selection, $is_core_request ): Record {
-				if ( $this->is_error_envelope( $result, $is_core_request ) ) {
+			function ( $result ) use ( $method, $id, $schema, $selection, $is_core_request, $request_context ): Record {
+				$is_extension_tool_result = $is_core_request && $this->is_offered_extension_tool_result( $method, $result, $request_context );
+				if ( $this->is_error_envelope( $result, $is_core_request && ! $is_extension_tool_result ) ) {
 					return $this->hydrate_error( $result, $schema );
 				}
 
-				if ( ! $is_core_request ) {
+				if ( ! $is_core_request || $is_extension_tool_result ) {
 					$projected = Schemas::V2026_07_28 === $selection
 						? $this->project_2026_07_28_extension_result( $result, $schema )
 						: $this->hydrate_extension_result( $result, $schema );
@@ -856,6 +857,34 @@ final class McpWireOrchestrator {
 	}
 
 	/**
+	 * Whether a `tools/call` handler result is a declared extension result for an offered and client-supported extension.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param string                         $method  MCP method name.
+	 * @param mixed                          $result  Logical handler result.
+	 * @param \WP\MCP\Core\McpRequestContext $context Exact request context.
+	 *
+	 * @return bool
+	 */
+	private function is_offered_extension_tool_result( string $method, $result, McpRequestContext $context ): bool {
+		if ( 'tools/call' !== $method || ! is_array( $result ) || $this->is_error_envelope( $result, false ) ) {
+			return false;
+		}
+
+		$result_type = $result['resultType'] ?? null;
+		if ( ! is_string( $result_type ) || '' === $result_type ) {
+			return false;
+		}
+
+		$owner = $this->transport_context->mcp_server
+			->get_extension_registry()
+			->resolve_offered_result_type_owner( 'tools/call', $result_type, $context );
+
+		return null !== $owner && $context->client_supports_extension( $owner );
+	}
+
+	/**
 	 * Check whether a routed result is a JSON-RPC error envelope.
 	 *
 	 * Core handlers return error envelopes directly; extension handlers may
@@ -1168,7 +1197,7 @@ final class McpWireOrchestrator {
 	}
 
 	/**
-	 * Validate 2026-07-28 x-mcp-header argument mirrors after context selection.
+	 * Validate 2026-07-28 parameter headers (`x-mcp-header` mirrors and extension `Mcp-Name` declarations) after context selection.
 	 *
 	 * @param array<string, mixed> $message Associative decoded message.
 	 * @param \WP\MCP\Core\McpRequestContext $context Selected request context.
@@ -1177,14 +1206,31 @@ final class McpWireOrchestrator {
 	 * @return array<string, mixed>|null Parameter-header error, or null when no mismatch applies.
 	 */
 	private function validate_2026_07_28_parameter_headers( array $message, McpRequestContext $context, array $metadata ): ?array {
-		if ( 'HTTP' !== strtoupper( $context->transport() ) || 'tools/call' !== ( $message['method'] ?? null ) ) {
+		if ( 'HTTP' !== strtoupper( $context->transport() ) ) {
 			return null;
 		}
 
+		$method  = $message['method'] ?? null;
 		$params  = is_array( $message['params'] ?? null ) ? $message['params'] : array();
 		$headers = is_array( $metadata['headers'] ?? null ) ? array_change_key_case( $metadata['headers'], CASE_LOWER ) : array();
 
-		return $this->validate_tool_parameter_headers( $params, $context, $headers, $message['id'] ?? null );
+		if ( 'tools/call' === $method ) {
+			return $this->validate_tool_parameter_headers( $params, $context, $headers, $message['id'] ?? null );
+		}
+
+		if ( is_string( $method ) && array_key_exists( 'id', $message ) ) {
+			$name_param = $this->transport_context->mcp_server
+				->get_extension_registry()
+				->resolve_request_name_param( $method, $context );
+			if ( null !== $name_param ) {
+				$header_name = $this->decode_header_value( $headers['mcp-name'] ?? null );
+				if ( null === $header_name || ( $params[ $name_param ] ?? null ) !== $header_name ) {
+					return McpErrorFactory::header_mismatch( $message['id'] ?? null, 'Mcp-Name is missing or does not match the request body' );
+				}
+			}
+		}
+
+		return null;
 	}
 
 	/**

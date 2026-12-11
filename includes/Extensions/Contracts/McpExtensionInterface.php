@@ -22,8 +22,11 @@ use WP\MCP\Core\McpRequestContext;
  * of the `server/discover` result (2026-07-28).
  *
  * Extensions may also register custom JSON-RPC request handlers per negotiated
- * protocol version through {@see get_request_handlers()}, and optionally own
- * server-readable resources through {@see McpResourceExtensionInterface}.
+ * protocol version through {@see get_request_handlers()}, own server-readable
+ * resources through {@see McpResourceExtensionInterface}, intercept tool calls
+ * with custom result types through {@see McpToolCallExtensionInterface}, and
+ * declare `Mcp-Name` mirrored request parameters through
+ * {@see McpNameParamExtensionInterface}.
  *
  * @experimental This interface may change or be removed in a minor release.
  *               See "Experimental APIs" in CONTRIBUTING.md.

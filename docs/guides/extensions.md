@@ -1,6 +1,6 @@
 # MCP Protocol Extensions (experimental)
 
-> **Experimental.** `McpExtensionInterface`, `McpResourceExtensionInterface`, `McpExtensionError`, `McpServer::register_extension()`, `McpServer::offered_extensions()`, `McpServer::get_server_capabilities()`, and the `extensions` key of `mcp_adapter_default_server_config` are marked `@experimental`. They may change or be removed in a minor release. See "Experimental APIs" in [CONTRIBUTING.md](../../CONTRIBUTING.md).
+> **Experimental.** `McpExtensionInterface`, `McpResourceExtensionInterface`, `McpToolCallExtensionInterface`, `McpNameParamExtensionInterface`, `McpToolCallInterception`, `McpExtensionError`, `McpRequestContext::client_supports_extension()`, `McpRequestContext::client_extension_settings()`, `McpServer::register_extension()`, `McpServer::offered_extensions()`, `McpServer::get_server_capabilities()`, and the `extensions` key of `mcp_adapter_default_server_config` are marked `@experimental`. They may change or be removed in a minor release. See "Experimental APIs" in [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 An [MCP extension](https://modelcontextprotocol.io/extensions/overview) is an optional addition to the protocol, identified by a vendor-prefixed identifier such as `io.modelcontextprotocol/ui`. A server advertises the extensions it supports in `capabilities.extensions`, with one settings object per extension.
 
@@ -15,7 +15,7 @@ Extensions are off by default. The adapter advertises nothing until code registe
 
 ## Current limits
 
-This version advertises extensions, routes extension request methods, serves extension-owned resources with tool `_meta` and visibility gating, and maps extension protocol errors. Tool-call interception, per-request client-extension helpers on `McpRequestContext`, and a public notification-handler interface are not available yet.
+This version advertises extensions, routes extension request methods, serves extension-owned resources with tool `_meta` and visibility gating, intercepts tool calls with extension result types, validates optional `Mcp-Name` headers for custom methods, exposes per-request client-extension helpers on `McpRequestContext`, passes request context to the list filters, and maps extension protocol errors. A public notification-handler interface is not available yet.
 
 ## Writing an extension
 
@@ -81,6 +81,24 @@ Implement `WP\MCP\Extensions\Contracts\McpResourceExtensionInterface` when an ex
 - `resources/list` and `resources/read` serve an extension's resources only when that extension is in `offered_extensions( $context )`; otherwise `resources/list` omits them and `resources/read` returns resource-not-found (`-32602` on `2026-07-28`, `-32002` on `2025-11-25`).
 - When a resource extension is not offered on a request, `tools/list` (after `mcp_adapter_tools_list`) passes each tool through `filter_unoffered_tool( array $tool ): ?array`. Returning `null` omits the tool (for example an Apps tool whose `_meta.ui.visibility` excludes `"model"`). For remaining tools, the adapter strips every key returned by `get_tool_meta_keys()` from `_meta` and drops `_meta` if it becomes empty. When no resource extension is registered, `tools/list` is untouched.
 
+## Checking client support and list filter context
+
+Use `McpRequestContext::client_supports_extension( string $id )` and `McpRequestContext::client_extension_settings( string $id )` to inspect whether the client declared an extension on the current request. `client_supports_extension()` returns `true` only when the client's entry is a JSON object, and `client_extension_settings()` returns a defensive copy of that object or `null`.
+
+The three list filters (`mcp_adapter_tools_list`, `mcp_adapter_resources_list`, and `mcp_adapter_prompts_list`) receive `$request_context` as a fourth argument, preserving backward compatibility with existing 1- to 3-argument callbacks. Callbacks can inspect `$context->client_supports_extension()` to attach per-client `_meta` (such as MCP Apps UI metadata) only for supporting clients.
+
+## Intercepting tool calls
+
+Implement `WP\MCP\Extensions\Contracts\McpToolCallExtensionInterface` when an extension needs to intercept `tools/call` and replace the core `CallToolResult` with an extension result type (such as Tasks `CreateTaskResult` with `resultType: "task"`):
+
+- `intercept_tool_call( McpToolCallInterception $call )` runs on both direct and ability-backed tools after tool lookup, permission checks, and `mcp_adapter_pre_tool_call`, and before `McpTool::execute()`. `McpToolCallInterception` exposes `tool_name()`, `tool()`, `is_ability_backed()`, `arguments()`, `request()`, and `context()`.
+- Interceptors run whenever the extension is in `offered_extensions( $context )`, even if the client did not declare the extension, so a tool that cannot run synchronously can return `McpExtensionError::missing_capability()` (`-32021`). Return `null` to run the tool normally.
+- When an interceptor returns an array, the adapter refuses it with `-32603` if `client_supports_extension()` is `false`, validates it through `validate_result( 'tools/call', $result )`, verifies that `resultType` is listed in `get_result_types()['tools/call']` (core `resultType` values `complete` and `input_required` are rejected at registration), and encodes the result through the generic `Result` record (bypassing `mcp_adapter_tool_call_result`, core `ToolsHandler` normalization, and `CallToolResult` hydration, while preserving `resultType` and attaching `_meta["io.modelcontextprotocol/serverInfo"]` on `2026-07-28`).
+
+## Mirroring `Mcp-Name` on custom methods
+
+Implement `WP\MCP\Extensions\Contracts\McpNameParamExtensionInterface` when a custom method on `2026-07-28` HTTP mirrors a top-level request parameter in the `Mcp-Name` header (for example `params.taskId` on `tasks/get`, `tasks/update`, and `tasks/cancel`). Return the parameter name from `get_name_param( string $method )`, or `null` when the method does not require `Mcp-Name`. Validation runs only when the owning extension is in `offered_extensions( $context )` and returns `-32020` (`Header mismatch`, HTTP 400) when missing or mismatched.
+
 ## Registering on your own server
 
 Register in `mcp_adapter_init`, after creating the server:
@@ -97,6 +115,8 @@ add_action( 'mcp_adapter_init', function ( $adapter ) {
 		// mcp_extension_invalid_resources, mcp_extension_duplicate_resource_uri,
 		// mcp_extension_resource_uri_conflict, mcp_extension_resource_unavailable,
 		// mcp_extension_invalid_tool_meta_keys, mcp_extension_tool_meta_key_conflict,
+		// mcp_extension_invalid_result_types, mcp_extension_core_result_type_conflict,
+		// mcp_extension_duplicate_result_type, mcp_extension_invalid_name_param,
 		// or mcp_extension_exception.
 		error_log( $result->get_error_message() );
 	}

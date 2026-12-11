@@ -508,9 +508,11 @@ class McpServer {
 	 * identifier rules, when the identifier is already registered on this server,
 	 * when the protocol version list is empty or not a list of strings, when a
 	 * request handler collides with a core MCP method of a served revision or
-	 * with another extension on the same server and protocol version, or when a
+	 * with another extension on the same server and protocol version, when a
 	 * resource extension declares invalid, duplicate, colliding, or unprojectable
-	 * resources or colliding tool `_meta` keys.
+	 * resources or colliding tool `_meta` keys, when a tool-call extension
+	 * declares invalid, core, or colliding result types, or when a name-param
+	 * extension declares an invalid parameter name.
 	 *
 	 * @experimental This method may change or be removed in a minor release.
 	 *               See "Experimental APIs" in CONTRIBUTING.md.

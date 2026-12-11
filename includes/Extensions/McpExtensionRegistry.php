@@ -17,7 +17,9 @@ use WP\MCP\Core\McpVersionNegotiator;
 use WP\MCP\Domain\Resources\McpResource;
 use WP\MCP\Domain\Utils\McpValidator;
 use WP\MCP\Extensions\Contracts\McpExtensionInterface;
+use WP\MCP\Extensions\Contracts\McpNameParamExtensionInterface;
 use WP\MCP\Extensions\Contracts\McpResourceExtensionInterface;
+use WP\MCP\Extensions\Contracts\McpToolCallExtensionInterface;
 use WP_Error;
 
 /**
@@ -36,6 +38,14 @@ final class McpExtensionRegistry {
 	 * @see https://modelcontextprotocol.io/specification/2026-07-28/basic/index#_meta
 	 */
 	private const ID_PATTERN = '#^[A-Za-z](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*/[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$#D';
+
+	/**
+	 * Core MCP `resultType` values that extensions cannot claim.
+	 *
+	 * @var list<string>
+	 */
+	// phpcs:ignore SlevomatCodingStandard.Classes.DisallowMultiConstantDefinition -- False positive on array() commas.
+	private const CORE_RESULT_TYPES = array( 'complete', 'input_required' );
 
 	/**
 	 * The server that owns this registry.
@@ -92,6 +102,27 @@ final class McpExtensionRegistry {
 	 * @var array<string, array{extension: \WP\MCP\Extensions\Contracts\McpResourceExtensionInterface, tool_meta_keys: list<string>}>
 	 */
 	private array $resource_extensions = array();
+
+	/**
+	 * Registered tool-call extensions and their declared result types per method, in registration order.
+	 *
+	 * @var array<string, array{extension: \WP\MCP\Extensions\Contracts\McpToolCallExtensionInterface, result_types: array<string, list<string>>}>
+	 */
+	private array $tool_call_extensions = array();
+
+	/**
+	 * Result-type owner map keyed by negotiated protocol version, method name, and resultType.
+	 *
+	 * @var array<string, array<string, array<string, string>>>
+	 */
+	private array $result_type_owners = array();
+
+	/**
+	 * Declared `Mcp-Name` parameter names keyed by negotiated protocol version and custom request method.
+	 *
+	 * @var array<string, array<string, array{extension_id: string, param: string}>>
+	 */
+	private array $request_name_params = array();
 
 	/**
 	 * Request context of the cached capabilities.
@@ -176,6 +207,29 @@ final class McpExtensionRegistry {
 				'extension'      => $extension,
 				'tool_meta_keys' => $validated['tool_meta_keys'],
 			);
+		}
+
+		if ( $extension instanceof McpToolCallExtensionInterface ) {
+			$this->tool_call_extensions[ $id ] = array(
+				'extension'    => $extension,
+				'result_types' => $validated['result_types'],
+			);
+			foreach ( $validated['protocol_versions'] as $protocol_version ) {
+				foreach ( $validated['result_types'] as $method => $types ) {
+					foreach ( $types as $result_type ) {
+						$this->result_type_owners[ $protocol_version ][ $method ][ $result_type ] = $id;
+					}
+				}
+			}
+		}
+
+		foreach ( $validated['request_name_params'] as $protocol_version => $methods ) {
+			foreach ( $methods as $method => $param_name ) {
+				$this->request_name_params[ $protocol_version ][ $method ] = array(
+					'extension_id' => $id,
+					'param'        => $param_name,
+				);
+			}
 		}
 
 		$this->cached_context = null;
@@ -394,6 +448,80 @@ final class McpExtensionRegistry {
 	}
 
 	/**
+	 * Get registered tool-call extensions offered on this request, in registration order.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param \WP\MCP\Core\McpRequestContext $context Exact request context.
+	 *
+	 * @return list<array{extension_id: string, extension: \WP\MCP\Extensions\Contracts\McpToolCallExtensionInterface, result_types: list<string>}>
+	 */
+	public function offered_tool_call_extensions( McpRequestContext $context ): array {
+		if ( array() === $this->tool_call_extensions ) {
+			return array();
+		}
+
+		$offered    = $this->offered( $context );
+		$extensions = array();
+		foreach ( $this->tool_call_extensions as $id => $entry ) {
+			if ( ! isset( $offered[ $id ] ) ) {
+				continue;
+			}
+
+			$extensions[] = array(
+				'extension_id' => $id,
+				'extension'    => $entry['extension'],
+				'result_types' => $entry['result_types']['tools/call'] ?? array(),
+			);
+		}
+
+		return $extensions;
+	}
+
+	/**
+	 * Resolve the offered extension that owns a custom `resultType` for a method on this request.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param string                         $method      MCP method name (for example `'tools/call'`).
+	 * @param string                         $result_type Result type discriminator value.
+	 * @param \WP\MCP\Core\McpRequestContext $context     Exact request context.
+	 *
+	 * @return string|null Owning extension identifier when offered on this request, or null otherwise.
+	 */
+	public function resolve_offered_result_type_owner( string $method, string $result_type, McpRequestContext $context ): ?string {
+		$owner = $this->result_type_owners[ $context->protocol_version() ][ $method ][ $result_type ] ?? null;
+		if ( null === $owner ) {
+			return null;
+		}
+
+		$offered = $this->offered( $context );
+
+		return isset( $offered[ $owner ] ) ? $owner : null;
+	}
+
+	/**
+	 * Resolve the declared `Mcp-Name` parameter name for a custom request method when its owner is offered.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param string                         $method  Custom request method name.
+	 * @param \WP\MCP\Core\McpRequestContext $context Exact request context.
+	 *
+	 * @return string|null Top-level parameter name mirrored in `Mcp-Name`, or null when none applies.
+	 */
+	public function resolve_request_name_param( string $method, McpRequestContext $context ): ?string {
+		$entry = $this->request_name_params[ $context->protocol_version() ][ $method ] ?? null;
+		if ( null === $entry ) {
+			return null;
+		}
+
+		$offered = $this->offered( $context );
+
+		return isset( $offered[ $entry['extension_id'] ] ) ? $entry['param'] : null;
+	}
+
+	/**
 	 * Collect the settings of each extension defined for the negotiated version.
 	 *
 	 * @param \WP\MCP\Core\McpRequestContext $context Exact request context.
@@ -443,7 +571,9 @@ final class McpExtensionRegistry {
 	 *   request_handlers: array<string, array<string, callable>>,
 	 *   resources: list<\WP\MCP\Domain\Resources\McpResource>,
 	 *   folded_resource_uris: list<string>,
-	 *   tool_meta_keys: list<string>
+	 *   tool_meta_keys: list<string>,
+	 *   result_types: array<string, list<string>>,
+	 *   request_name_params: array<string, array<string, string>>
 	 * }|\WP_Error Validated registration data, or WP_Error when validation fails.
 	 */
 	private function validate( McpExtensionInterface $extension, string $id, $protocol_versions ) {
@@ -503,12 +633,34 @@ final class McpExtensionRegistry {
 			$tool_meta_keys       = $validated_resources['tool_meta_keys'];
 		}
 
+		$result_types = array();
+		if ( $extension instanceof McpToolCallExtensionInterface ) {
+			$validated_result_types = $this->validate_result_types( $id, $unique_versions, $extension->get_result_types() );
+			if ( $validated_result_types instanceof WP_Error ) {
+				return $validated_result_types;
+			}
+
+			$result_types = $validated_result_types;
+		}
+
+		$request_name_params = array();
+		if ( $extension instanceof McpNameParamExtensionInterface ) {
+			$validated_name_params = $this->validate_name_params( $extension, $id, $request_handlers );
+			if ( $validated_name_params instanceof WP_Error ) {
+				return $validated_name_params;
+			}
+
+			$request_name_params = $validated_name_params;
+		}
+
 		return array(
 			'protocol_versions'    => $unique_versions,
 			'request_handlers'     => $request_handlers,
 			'resources'            => $resources,
 			'folded_resource_uris' => $folded_resource_uris,
 			'tool_meta_keys'       => $tool_meta_keys,
+			'result_types'         => $result_types,
+			'request_name_params'  => $request_name_params,
 		);
 	}
 
@@ -719,6 +871,115 @@ final class McpExtensionRegistry {
 			'folded_resource_uris' => $folded_resource_uris,
 			'tool_meta_keys'       => $unique_keys,
 		);
+	}
+
+	/**
+	 * Validate result types declared by a tool-call extension.
+	 *
+	 * Accepts mixed input so defensive runtime checks run against third-party
+	 * implementations that do not match the PHPDoc contract.
+	 *
+	 * @param string       $id                Extension identifier.
+	 * @param list<string> $protocol_versions Unique protocol versions.
+	 * @param mixed        $result_types      Raw map returned by `get_result_types()`.
+	 *
+	 * @return array<string, list<string>>|\WP_Error
+	 */
+	private function validate_result_types( string $id, array $protocol_versions, $result_types ) {
+		if ( ! is_array( $result_types ) ) {
+			return new WP_Error(
+				'mcp_extension_invalid_result_types',
+				sprintf( 'Extension "%s" must return an array mapping method names to lists of resultType strings.', $id )
+			);
+		}
+
+		$validated = array();
+		foreach ( $result_types as $method => $types ) {
+			if ( ! is_string( $method ) || '' === $method || ! is_array( $types ) || array() === $types || array_values( $types ) !== $types ) {
+				return new WP_Error(
+					'mcp_extension_invalid_result_types',
+					sprintf( 'Extension "%s" must map non-empty method names to non-empty lists of resultType strings.', $id )
+				);
+			}
+
+			$unique_types = array();
+			foreach ( $types as $result_type ) {
+				if ( ! is_string( $result_type ) || '' === $result_type ) {
+					return new WP_Error(
+						'mcp_extension_invalid_result_types',
+						sprintf( 'Extension "%s" must list non-empty string resultType values for "%s".', $id, $method )
+					);
+				}
+
+				if ( in_array( $result_type, self::CORE_RESULT_TYPES, true ) ) {
+					return new WP_Error(
+						'mcp_extension_core_result_type_conflict',
+						sprintf( 'Extension "%s" cannot declare core resultType "%s" for "%s".', $id, $result_type, $method )
+					);
+				}
+
+				foreach ( $protocol_versions as $protocol_version ) {
+					if ( isset( $this->result_type_owners[ $protocol_version ][ $method ][ $result_type ] ) ) {
+						return new WP_Error(
+							'mcp_extension_duplicate_result_type',
+							sprintf(
+								'Result type "%s" for "%s" on protocol version "%s" is already declared by extension "%s".',
+								$result_type,
+								$method,
+								$protocol_version,
+								$this->result_type_owners[ $protocol_version ][ $method ][ $result_type ]
+							)
+						);
+					}
+				}
+
+				if ( in_array( $result_type, $unique_types, true ) ) {
+					continue;
+				}
+
+				$unique_types[] = $result_type;
+			}
+
+			$validated[ $method ] = $unique_types;
+		}
+
+		return $validated;
+	}
+
+	/**
+	 * Validate optional `Mcp-Name` parameter declarations for an extension's custom request methods.
+	 *
+	 * @param \WP\MCP\Extensions\Contracts\McpNameParamExtensionInterface $extension        Extension declaring name params.
+	 * @param string                                                       $id               Extension identifier.
+	 * @param array<string, array<string, callable>>                       $request_handlers Validated handlers keyed by protocol version and method.
+	 *
+	 * @return array<string, array<string, string>>|\WP_Error
+	 */
+	private function validate_name_params( McpNameParamExtensionInterface $extension, string $id, array $request_handlers ) {
+		$validated = array();
+		$resolved  = array();
+		foreach ( $request_handlers as $protocol_version => $handlers ) {
+			foreach ( array_keys( $handlers ) as $method ) {
+				if ( ! array_key_exists( $method, $resolved ) ) {
+					$param = $extension->get_name_param( $method );
+					if ( '' === $param ) {
+						return new WP_Error(
+							'mcp_extension_invalid_name_param',
+							sprintf( 'Extension "%s" must return a non-empty parameter name or null from get_name_param() for "%s".', $id, $method )
+						);
+					}
+					$resolved[ $method ] = $param;
+				}
+
+				if ( null === $resolved[ $method ] ) {
+					continue;
+				}
+
+				$validated[ $protocol_version ][ $method ] = $resolved[ $method ];
+			}
+		}
+
+		return $validated;
 	}
 
 	/**

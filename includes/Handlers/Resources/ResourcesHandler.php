@@ -75,13 +75,15 @@ class ResourcesHandler {
 		 * or reorder the resources list.
 		 *
 		 * @since 0.5.0
+		 * @since n.e.x.t Added `$context`.
 		 *
 		 * @param array<\WP\McpSchema\Record\Resource> $resources Array of Resource records.
-		 * @param \WP\MCP\Core\McpServer                             $server    The MCP server instance.
-		 * @param \WP\McpSchema\Schema                                $schema    Selected schema.
+		 * @param \WP\MCP\Core\McpServer               $server    The MCP server instance.
+		 * @param \WP\McpSchema\Schema                 $schema    Selected schema.
+		 * @param \WP\MCP\Core\McpRequestContext       $context   Exact request context.
 		 */
 		$resources = $this->validate_filtered_list(
-			apply_filters( 'mcp_adapter_resources_list', $resources, $this->mcp, $schema ),
+			apply_filters( 'mcp_adapter_resources_list', $resources, $this->mcp, $schema, $request_context ),
 			$resources,
 			'mcp_adapter_resources_list',
 			$this->mcp->get_error_handler()
