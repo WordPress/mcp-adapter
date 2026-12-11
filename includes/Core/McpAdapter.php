@@ -19,6 +19,7 @@ use WP\MCP\Infrastructure\Observability\Contracts\McpObservabilityHandlerInterfa
 use WP\MCP\Infrastructure\Observability\NullMcpObservabilityHandler;
 use WP\MCP\Servers\DefaultServerFactory;
 use WP_Error;
+use WordPress\Abilities\Registrar;
 
 // Exit if accessed directly.
 defined( 'ABSPATH' ) || exit;
@@ -53,6 +54,14 @@ final class McpAdapter {
 	 * @var bool
 	 */
 	private static bool $initialized = false;
+
+	/**
+	 * Whether the package's ability registration has been consulted once.
+	 *
+	 * @var bool
+	 */
+	private static bool $abilities_registered = false;
+
 	/**
 	 * Registered servers
 	 *
@@ -82,7 +91,39 @@ final class McpAdapter {
 			}
 		}
 
+		self::register_wordpress_abilities();
+
 		return self::$instance;
+	}
+
+	/**
+	 * Registers canonical abilities from the `wordpress/abilities` package
+	 * once per process, consulting the opt-out filter first.
+	 *
+	 * @return void
+	 */
+	private static function register_wordpress_abilities(): void {
+		if ( self::$abilities_registered ) {
+			return;
+		}
+
+		self::$abilities_registered = true;
+
+		/**
+		 * Filters whether to register canonical abilities for core WP entities
+		 * (posts, users, content, media, etc.)
+		 *
+		 * Return false to prevent these abilities from being registered.
+		 *
+		 * @since n.e.x.t
+		 *
+		 * @param bool $register_abilities Whether to register WP abilities. Default true.
+		 */
+		if ( ! (bool) apply_filters( 'mcp_adapter_register_wordpress_abilities', true ) ) {
+			return;
+		}
+
+		Registrar::register_all();
 	}
 
 	/**
