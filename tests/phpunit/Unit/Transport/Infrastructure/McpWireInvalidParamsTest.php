@@ -22,26 +22,26 @@ final class McpWireInvalidParamsTest extends TestCase {
 	 * Non-object initialize params, which the request context reads before
 	 * schema hydration.
 	 *
-	 * @return array<string, array{0: string}>
+	 * @return array<string, array{0: string, 1: string}> Raw params JSON and the type the schema reports.
 	 */
 	public function non_object_params_provider(): array {
 		return array(
-			'string'  => array( '"x"' ),
-			'integer' => array( '5' ),
-			'float'   => array( '1.5' ),
-			'true'    => array( 'true' ),
-			'false'   => array( 'false' ),
-			'null'    => array( 'null' ),
-			'list'    => array( '[1,2]' ),
+			'string'  => array( '"x"', 'string' ),
+			'integer' => array( '5', 'integer' ),
+			'float'   => array( '1.5', 'number' ),
+			'true'    => array( 'true', 'boolean' ),
+			'false'   => array( 'false', 'boolean' ),
+			'null'    => array( 'null', 'null' ),
+			'list'    => array( '[1,2]', 'array' ),
 		);
 	}
 
 	/**
-	 * Non-object initialize params get the schema's validation message.
+	 * Non-object initialize params reach schema validation and get its message.
 	 *
 	 * @dataProvider non_object_params_provider
 	 */
-	public function test_non_object_initialize_params_get_the_schema_message( string $params ): void {
+	public function test_non_object_initialize_params_get_the_schema_message( string $params, string $type ): void {
 		DummyErrorHandler::reset();
 		$wire    = new McpWireOrchestrator( $this->makeServer()->create_transport_context() );
 		$message = $wire->decode( '{"jsonrpc":"2.0","id":1,"method":"initialize","params":' . $params . '}' );
@@ -51,10 +51,8 @@ final class McpWireInvalidParamsTest extends TestCase {
 
 		$this->assertSame( 1, $response['id'] );
 		$this->assertSame( -32602, $response['error']['code'] );
-		$this->assertStringStartsWith( 'Invalid params', $response['error']['message'] );
-		foreach ( array( '.php', 'must be of type', 'negotiated_protocol_version', 'McpWireOrchestrator', 'TypeError' ) as $fragment ) {
-			$this->assertStringNotContainsString( $fragment, $response['error']['message'] );
-		}
+		$this->assertSame( "Invalid params: /params: Expected object, got {$type}.", $response['error']['message'] );
+		$this->assertSame( array(), DummyErrorHandler::$logs );
 		$this->assertNull( $outcome['initializeParams'] );
 	}
 
