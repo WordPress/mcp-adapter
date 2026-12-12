@@ -271,34 +271,70 @@ final class McpResource implements McpComponentInterface {
 	/**
 	 * Execute an ability-backed resource without supplying any input.
 	 *
-	 * From WordPress 7.1 core runs the `wp_ability_normalize_input` filter inside
-	 * `execute()`, so omitted input has to reach it as null. The empty array an
-	 * object schema needs to validate is applied after that filter, only if the
-	 * input is still null; earlier versions simply receive the normalized value.
+	 * Resources have no ability arguments, so `resources/read` should behave like
+	 * `trunk` and pass `null` to the ability. WordPress 7.1+ lets the
+	 * `wp_ability_normalize_input` filter fill omitted input, and WordPress 7.3+
+	 * normalizes missing object/array input to an empty array before that filter.
+	 *
+	 * On WordPress 7.1 and 7.2, plain object/array schemas reject `null`. When
+	 * that happens we retry with the empty array the schema actually expects,
+	 * but only if `null` is not schema-valid (so nullable and composition schemas
+	 * keep receiving `null`). No global hooks are touched.
 	 *
 	 * @param \WP_Ability $ability The ability backing the resource.
 	 *
 	 * @return mixed
 	 */
 	private static function execute_ability( \WP_Ability $ability ) {
+		$result = $ability->execute( null );
+
+		if ( ! is_wp_error( $result ) || 'ability_invalid_input' !== $result->get_error_code() ) {
+			return $result;
+		}
+
+		return self::fallback_empty_array( $ability, $result, static fn( $args ) => $ability->execute( $args ) );
+	}
+
+	/**
+	 * Check permission for an ability-backed resource without supplying any input.
+	 *
+	 * Mirrors the execution fallback: try `null` first, and only retry with an
+	 * empty array when `null` is rejected and the schema does not allow `null`.
+	 *
+	 * @param \WP_Ability $ability The ability backing the resource.
+	 *
+	 * @return bool|\WP_Error
+	 */
+	private static function check_ability_permission( \WP_Ability $ability ) {
+		$result = $ability->check_permissions( null );
+
+		if ( true === $result ) {
+			return true;
+		}
+
+		return self::fallback_empty_array( $ability, $result, static fn( $args ) => $ability->check_permissions( $args ) );
+	}
+
+	/**
+	 * Retry an ability call with an empty array when `null` is schema-invalid.
+	 *
+	 * @param \WP_Ability $ability  The ability being called.
+	 * @param mixed        $result  The result from the `null` attempt.
+	 * @param callable     $callback Ability call to retry with the fallback input.
+	 *
+	 * @return mixed
+	 */
+	private static function fallback_empty_array( \WP_Ability $ability, $result, callable $callback ) {
 		$fallback = AbilityArgumentNormalizer::normalize( $ability, null );
-
-		if ( null === $fallback || version_compare( (string) preg_replace( '/-.*$/', '', get_bloginfo( 'version' ) ), '7.1', '<' ) ) {
-			return $ability->execute( $fallback );
+		if ( array() !== $fallback ) {
+			return $result;
 		}
 
-		$ability_name = $ability->get_name();
-		$apply        = static function ( $input, $name ) use ( $ability_name, $fallback ) {
-			return null === $input && $name === $ability_name ? $fallback : $input;
-		};
-
-		add_filter( 'wp_ability_normalize_input', $apply, PHP_INT_MAX, 2 );
-
-		try {
-			return $ability->execute( null );
-		} finally {
-			remove_filter( 'wp_ability_normalize_input', $apply, PHP_INT_MAX );
+		if ( true === rest_validate_value_from_schema( null, $ability->get_input_schema(), 'input' ) ) {
+			return $result;
 		}
+
+		return $callback( $fallback );
 	}
 
 	/**
@@ -312,9 +348,8 @@ final class McpResource implements McpComponentInterface {
 		// resources/read params are protocol-level, so the ability gets no input.
 		if ( null !== $this->ability ) {
 			$ability = $this->ability;
-			$args    = AbilityArgumentNormalizer::normalize( $ability, null );
 
-			return self::guard( 'mcp_permission_check_failed', static fn() => $ability->check_permissions( $args ) );
+			return self::guard( 'mcp_permission_check_failed', static fn() => self::check_ability_permission( $ability ) );
 		}
 
 		if ( null !== $this->permission_callback ) {

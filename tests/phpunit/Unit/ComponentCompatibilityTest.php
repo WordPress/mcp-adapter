@@ -59,15 +59,24 @@ final class ComponentCompatibilityTest extends TestCase {
 
 	public function resource_input_schemas(): array {
 		return array(
-			'object'    => array( array( 'type' => 'object' ), array() ),
-			'nullable'  => array( array( 'type' => array( 'object', 'null' ) ), null ),
-			'no schema' => array( array(), null ),
-			'default'   => array(
+			'object'                => array( array( 'type' => 'object' ), array() ),
+			'nullable'              => array( array( 'type' => array( 'object', 'null' ) ), null ),
+			'no schema'             => array( array(), null ),
+			'default'               => array(
 				array(
 					'type'    => 'object',
 					'default' => array(),
 				),
 				array(),
+			),
+			'oneOf nullable object' => array(
+				array(
+					'oneOf' => array(
+						array( 'type' => 'null' ),
+						array( 'type' => 'object' ),
+					),
+				),
+				null,
 			),
 		);
 	}
@@ -117,10 +126,11 @@ final class ComponentCompatibilityTest extends TestCase {
 		}
 	}
 
-	/** Core 7.1+ lets wp_ability_normalize_input fill input that was omitted (null). */
+	/** Core 7.1–7.2 hands wp_ability_normalize_input null for omitted resource input. */
 	public function test_ability_backed_resource_lets_normalize_input_filter_fill_omitted_input(): void {
-		if ( version_compare( (string) preg_replace( '/-.*$/', '', get_bloginfo( 'version' ) ), '7.1', '<' ) ) {
-			$this->markTestSkipped( 'Requires the wp_ability_normalize_input filter (WordPress 7.1+).' );
+		$wp_version = (string) preg_replace( '/-.*$/', '', get_bloginfo( 'version' ) );
+		if ( version_compare( $wp_version, '7.1', '<' ) || version_compare( $wp_version, '7.3', '>=' ) ) {
+			$this->markTestSkipped( 'Requires the wp_ability_normalize_input filter to receive null for omitted input (WordPress 7.1–7.2).' );
 		}
 
 		$this->register_ability_in_hook(
@@ -149,10 +159,7 @@ final class ComponentCompatibilityTest extends TestCase {
 		);
 
 		$filled_input = static function ( $input, $ability_name ) {
-			// Core 7.1 hands the filter null for omitted input; newer trunk already turns it into an empty array first.
-			$omitted = null === $input || array() === $input;
-
-			return $omitted && 'test/resource-filtered-input' === $ability_name ? array( 'mode' => 'filled' ) : $input;
+			return null === $input && 'test/resource-filtered-input' === $ability_name ? array( 'mode' => 'filled' ) : $input;
 		};
 		add_filter( 'wp_ability_normalize_input', $filled_input, 10, 2 );
 
