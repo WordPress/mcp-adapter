@@ -12,6 +12,7 @@ namespace WP\MCP\Core;
 use WP\MCP\Abilities\DiscoverAbilitiesAbility;
 use WP\MCP\Abilities\ExecuteAbilityAbility;
 use WP\MCP\Abilities\GetAbilityInfoAbility;
+use WP\MCP\Abilities\WordpressAbilitiesRegistrar;
 use WP\MCP\Cli\McpCommand;
 use WP\MCP\Infrastructure\ErrorHandling\Contracts\McpErrorHandlerInterface;
 use WP\MCP\Infrastructure\ErrorHandling\NullMcpErrorHandler;
@@ -53,6 +54,7 @@ final class McpAdapter {
 	 * @var bool
 	 */
 	private static bool $initialized = false;
+
 	/**
 	 * Registered servers
 	 *
@@ -81,6 +83,8 @@ final class McpAdapter {
 				add_action( 'rest_api_init', array( self::$instance, 'init' ), 15 );
 			}
 		}
+
+		WordpressAbilitiesRegistrar::schedule();
 
 		return self::$instance;
 	}

@@ -28,6 +28,22 @@ final class Autoloader {
 	protected static bool $is_loaded = false;
 
 	/**
+	 * Whether another plugin preloaded `McpAdapter` before this autoloader ran.
+	 *
+	 * @var bool
+	 */
+	protected static bool $is_preloaded_elsewhere = false;
+
+	/**
+	 * Returns whether another plugin preloaded `McpAdapter` before this autoloader ran.
+	 *
+	 * @return bool
+	 */
+	public static function is_preloaded_elsewhere(): bool {
+		return self::$is_preloaded_elsewhere;
+	}
+
+	/**
 	 * Attempt to autoload the Composer dependencies.
 	 */
 	public static function autoload(): bool {
@@ -40,15 +56,20 @@ final class Autoloader {
 			return self::$is_loaded;
 		}
 
-		// PHP cannot replace a class that another copy has already loaded.
-		if ( class_exists( Core\McpAdapter::class, false ) && self::is_loaded_elsewhere() ) {
-			self::$is_loaded = true;
-
-			return self::$is_loaded;
-		}
+		self::$is_preloaded_elsewhere = false;
 
 		// Jetpack Autoloader uses `autoload_packages.php` instead of `autoload.php`.
 		$autoloader = plugin_dir_path( __DIR__ ) . '/vendor/autoload_packages.php';
+
+		// PHP cannot replace a class that another copy has already loaded, but still
+		// load this plugin's autoloader so standalone dependencies (such as
+		// `wordpress/abilities`) remain available.
+		if ( class_exists( Core\McpAdapter::class, false ) && self::is_loaded_elsewhere() ) {
+			self::$is_preloaded_elsewhere = true;
+			self::$is_loaded              = self::require_autoloader( $autoloader );
+
+			return self::$is_loaded;
+		}
 
 		self::$is_loaded = self::require_autoloader( $autoloader );
 		if ( ! self::$is_loaded ) {
