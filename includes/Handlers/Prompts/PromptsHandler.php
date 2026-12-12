@@ -98,8 +98,14 @@ class PromptsHandler {
 		$arguments = $this->callback_arguments( $request_params->getArguments() );
 
 		try {
-			$permission = $mcp_prompt->check_permission( $arguments );
+			$input_error = false;
+			$permission  = $mcp_prompt->check_permission( $arguments, $input_error );
 			if ( true !== $permission ) {
+				// The permission check validates ability input first; report rejected arguments as invalid params.
+				if ( $input_error && is_wp_error( $permission ) ) {
+					return McpErrorFactory::invalid_params( $request_id, $permission->get_error_message() );
+				}
+
 				$message = is_wp_error( $permission ) ? $permission->get_error_message() : 'Access denied for prompt: ' . $prompt_name;
 				return McpErrorFactory::permission_denied( $request_id, $message );
 			}
@@ -142,6 +148,10 @@ class PromptsHandler {
 						'error_message' => $result->get_error_message(),
 					)
 				);
+
+				if ( self::is_invalid_params_error( $result ) ) {
+					return McpErrorFactory::invalid_params( $request_id, $result->get_error_message() );
+				}
 
 				return McpErrorFactory::internal_error( $request_id, $result->get_error_message() );
 			}
@@ -254,6 +264,29 @@ class PromptsHandler {
 		}
 
 		return $data;
+	}
+
+	/**
+	 * Whether a prompt error means the client sent arguments the prompt rejects.
+	 *
+	 * Covers the Abilities API input validation error and any error whose
+	 * `status` data is 400 or 422. Such errors map to JSON-RPC `-32602`,
+	 * which the MCP specification uses for invalid prompt arguments.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param \WP_Error $error Error from prompt execution.
+	 * @return bool
+	 */
+	private static function is_invalid_params_error( \WP_Error $error ): bool {
+		if ( 'ability_invalid_input' === $error->get_error_code() ) {
+			return true;
+		}
+
+		$data   = $error->get_error_data();
+		$status = is_array( $data ) && isset( $data['status'] ) && is_numeric( $data['status'] ) ? (int) $data['status'] : 0;
+
+		return in_array( $status, array( 400, 422 ), true );
 	}
 
 	/**

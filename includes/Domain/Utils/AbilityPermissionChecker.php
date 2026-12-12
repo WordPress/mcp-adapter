@@ -23,24 +23,29 @@ final class AbilityPermissionChecker {
 	 *
 	 * @param \WP_Ability $ability   Ability to check.
 	 * @param mixed       $arguments MCP arguments.
+	 * @param bool $input_error Whether input preparation returned an error.
 	 * @return bool|\WP_Error
 	 */
-	public static function check( \WP_Ability $ability, $arguments ) {
-		$input = AbilityArgumentNormalizer::normalize( $ability, $arguments );
+	public static function check( \WP_Ability $ability, $arguments, bool &$input_error = false ) {
+		$input_error = false;
+		$input       = AbilityArgumentNormalizer::normalize( $ability, $arguments );
 
 		// @phpstan-ignore function.alreadyNarrowedType (@todo remove when minimum version is WP7.2)
 		if ( method_exists( $ability, 'prepare_input' ) ) {
-			$input = $ability->prepare_input( $input );
-			return is_wp_error( $input ) ? $input : $ability->check_permissions( $input );
+			$input       = $ability->prepare_input( $input );
+			$input_error = is_wp_error( $input );
+			return $input_error ? $input : $ability->check_permissions( $input );
 		}
 
 		$input = $ability->normalize_input( $input );
 		if ( is_wp_error( $input ) ) {
+			$input_error = true;
 			return $input;
 		}
 
 		$validity = $ability->validate_input( $input );
 		if ( is_wp_error( $validity ) ) {
+			$input_error = true;
 			return $validity;
 		}
 
