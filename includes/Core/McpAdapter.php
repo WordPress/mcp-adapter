@@ -12,6 +12,7 @@ namespace WP\MCP\Core;
 use WP\MCP\Abilities\DiscoverAbilitiesAbility;
 use WP\MCP\Abilities\ExecuteAbilityAbility;
 use WP\MCP\Abilities\GetAbilityInfoAbility;
+use WP\MCP\Abilities\WordpressAbilitiesRegistrar;
 use WP\MCP\Cli\McpCommand;
 use WP\MCP\Infrastructure\ErrorHandling\Contracts\McpErrorHandlerInterface;
 use WP\MCP\Infrastructure\ErrorHandling\NullMcpErrorHandler;
@@ -19,7 +20,6 @@ use WP\MCP\Infrastructure\Observability\Contracts\McpObservabilityHandlerInterfa
 use WP\MCP\Infrastructure\Observability\NullMcpObservabilityHandler;
 use WP\MCP\Servers\DefaultServerFactory;
 use WP_Error;
-use WordPress\Abilities\Registrar;
 
 // Exit if accessed directly.
 defined( 'ABSPATH' ) || exit;
@@ -56,13 +56,6 @@ final class McpAdapter {
 	private static bool $initialized = false;
 
 	/**
-	 * Whether the package's ability registration has been consulted once.
-	 *
-	 * @var bool
-	 */
-	private static bool $abilities_registered = false;
-
-	/**
 	 * Registered servers
 	 *
 	 * @var \WP\MCP\Core\McpServer[]
@@ -91,70 +84,9 @@ final class McpAdapter {
 			}
 		}
 
-		self::$instance->schedule_wordpress_abilities();
+		WordpressAbilitiesRegistrar::schedule();
 
 		return self::$instance;
-	}
-
-	/**
-	 * Schedules canonical ability registration from `wordpress/abilities` at
-	 * `init` priority `PHP_INT_MIN` so later plugins, `plugins_loaded`
-	 * callbacks, and themes (`after_setup_theme`) can filter
-	 * `mcp_adapter_register_wordpress_abilities` while still running before
-	 * any `init` priority 0 code initializes the Abilities API registries.
-	 *
-	 * If `init` has already fired when the adapter is first instantiated,
-	 * registration runs immediately.
-	 *
-	 * @return void
-	 */
-	private function schedule_wordpress_abilities(): void {
-		if ( self::$abilities_registered ) {
-			return;
-		}
-
-		if ( did_action( 'init' ) ) {
-			$this->register_wordpress_abilities();
-			return;
-		}
-
-		if ( false !== has_action( 'init', array( $this, 'register_wordpress_abilities' ) ) ) {
-			return;
-		}
-
-		add_action( 'init', array( $this, 'register_wordpress_abilities' ), PHP_INT_MIN );
-	}
-
-	/**
-	 * Registers canonical abilities from the `wordpress/abilities` package
-	 * once per process, consulting the opt-out filter first.
-	 *
-	 * @internal For use by adapter initialization only.
-	 *
-	 * @return void
-	 */
-	public function register_wordpress_abilities(): void {
-		if ( self::$abilities_registered ) {
-			return;
-		}
-
-		self::$abilities_registered = true;
-
-		/**
-		 * Filters whether to register canonical abilities for core WP entities
-		 * (posts, users, content, media, etc.)
-		 *
-		 * Return false to prevent these abilities from being registered.
-		 *
-		 * @since n.e.x.t
-		 *
-		 * @param bool $register_abilities Whether to register WP abilities. Default true.
-		 */
-		if ( ! (bool) apply_filters( 'mcp_adapter_register_wordpress_abilities', true ) ) {
-			return;
-		}
-
-		Registrar::register_all();
 	}
 
 	/**
