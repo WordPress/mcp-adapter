@@ -128,22 +128,21 @@ final class WordpressAbilitiesConsumptionTest extends TestCase {
 	}
 
 	/**
-	 * Tests the package registration gate consults its filter.
+	 * Tests the package registration gate schedules on `init` priority `PHP_INT_MIN`
+	 * before `init` fires and consults its opt-out filter once per process.
 	 *
-	 * The gate runs once per process from `McpAdapter::instance()`; resetting
-	 * its once-per-process flag and re-invoking
-	 * `McpAdapter::register_wordpress_abilities()` covers both branches where
+	 * Resetting the once-per-process flag and driving `McpAdapter::instance()`
+	 * in-process covers both the deferred hook path and the post-`init`
+	 * immediate fallback (for both default and opt-out filter branches) where
 	 * coverage tracing sees them.
 	 */
 	public function test_registration_gate_consults_its_filter(): void {
-		$flag   = new \ReflectionProperty( McpAdapter::class, 'abilities_registered' );
+		global $wp_actions;
+
+		$adapter = McpAdapter::instance();
+		$flag    = new \ReflectionProperty( McpAdapter::class, 'abilities_registered' );
 		if ( PHP_VERSION_ID < 80100 ) {
 			$flag->setAccessible( true );
-		}
-
-		$method = new \ReflectionMethod( McpAdapter::class, 'register_wordpress_abilities' );
-		if ( PHP_VERSION_ID < 80100 ) {
-			$method->setAccessible( true );
 		}
 
 		$seen     = null;
@@ -152,18 +151,49 @@ final class WordpressAbilitiesConsumptionTest extends TestCase {
 			return $value;
 		};
 
-		try {
-			// Default branch: the filter default passes `true` through, and
-			// the registration re-run stays idempotent.
-			$flag->setValue( null, false );
-			add_filter( 'mcp_adapter_register_wordpress_abilities', $listener );
+		$original_init_count = $wp_actions['init'] ?? null;
 
-			$method->invoke( null );
+		try {
+			// Pre-`init` path: `instance()` defers registration to `init` priority `PHP_INT_MIN`
+			// without consulting the filter yet.
+			$flag->setValue( null, false );
+			remove_action( 'init', array( $adapter, 'register_wordpress_abilities' ), PHP_INT_MIN );
+			unset( $wp_actions['init'] );
+
+			add_filter( 'mcp_adapter_register_wordpress_abilities', $listener );
+			McpAdapter::instance();
+
+			$this->assertNull( $seen, 'The filter must not run before `init` fires.' );
+			$this->assertSame(
+				PHP_INT_MIN,
+				has_action( 'init', array( $adapter, 'register_wordpress_abilities' ) ),
+				'Registration must be scheduled on `init` at priority `PHP_INT_MIN`.'
+			);
+
+			// Calling `instance()` again before `init` keeps the single hook without
+			// consulting the filter prematurely.
+			McpAdapter::instance();
+			$this->assertNull( $seen, 'Repeated instance() calls before `init` must not consult the filter.' );
+
+			// Restore `init` state and clean up the test hook.
+			remove_action( 'init', array( $adapter, 'register_wordpress_abilities' ), PHP_INT_MIN );
+			if ( null !== $original_init_count ) {
+				$wp_actions['init'] = $original_init_count;
+			}
+
+			// Default branch (post-`init` fallback): the filter default passes `true`
+			// through, and the registration re-run stays idempotent.
+			McpAdapter::instance();
 
 			$this->assertTrue( $seen, 'The gate must consult the filter with its `true` default.' );
 			foreach ( $this->exposed_package_names() as $name ) {
 				$this->assertTrue( wp_has_ability( $name ), "$name must stay registered." );
 			}
+
+			// One-shot guard: a second invocation must not re-consult the filter.
+			$seen = null;
+			$adapter->register_wordpress_abilities();
+			$this->assertNull( $seen, 'The gate must not re-consult the filter once run.' );
 			remove_filter( 'mcp_adapter_register_wordpress_abilities', $listener );
 
 			// Opt-out branch: the gate must observe the filter declining.
@@ -172,10 +202,14 @@ final class WordpressAbilitiesConsumptionTest extends TestCase {
 			add_filter( 'mcp_adapter_register_wordpress_abilities', $listener );
 
 			$seen = null;
-			$method->invoke( null );
+			$adapter->register_wordpress_abilities();
 
 			$this->assertFalse( $seen, 'The gate must observe the filter declining registration.' );
 		} finally {
+			remove_action( 'init', array( $adapter, 'register_wordpress_abilities' ), PHP_INT_MIN );
+			if ( null !== $original_init_count ) {
+				$wp_actions['init'] = $original_init_count;
+			}
 			$flag->setValue( null, true );
 		}
 	}
@@ -185,10 +219,11 @@ final class WordpressAbilitiesConsumptionTest extends TestCase {
 	 *
 	 * @dataProvider provide_fresh_boot_scenarios
 	 *
-	 * @param bool $opt_in Whether the package registration filter stays at its default.
+	 * @param string|null $opt_out_hook Hook at which to install the opt-out filter, or null for default opt-in.
 	 */
-	public function test_fresh_boot( bool $opt_in ): void {
-		$result = $this->fresh_boot( $opt_in );
+	public function test_fresh_boot( ?string $opt_out_hook ): void {
+		$opt_in = null === $opt_out_hook;
+		$result = $this->fresh_boot( $opt_out_hook );
 
 		$this->assertSame( array(), $result['notices'], $result['bootstrap_output'] );
 		$this->assertSame( array(), $result['errors'], $result['bootstrap_output'] );
@@ -242,14 +277,15 @@ final class WordpressAbilitiesConsumptionTest extends TestCase {
 	}
 
 	/**
-	 * Provides the opt-in and opt-out fresh-boot scenarios.
+	 * Provides the opt-in and late-installed opt-out fresh-boot scenarios.
 	 *
-	 * @return array<string, array{bool}>
+	 * @return array<string, array{string|null}>
 	 */
 	public static function provide_fresh_boot_scenarios(): array {
 		return array(
-			'default opt-in' => array( true ),
-			'filter opt-out' => array( false ),
+			'default opt-in'            => array( null ),
+			'plugins_loaded opt-out'    => array( 'plugins_loaded' ),
+			'after_setup_theme opt-out' => array( 'after_setup_theme' ),
 		);
 	}
 
@@ -364,10 +400,10 @@ final class WordpressAbilitiesConsumptionTest extends TestCase {
 	/**
 	 * Runs production bootstrap in a fresh WordPress process.
 	 *
-	 * @param bool $opt_in Whether the package registration filter stays at its default.
+	 * @param string|null $opt_out_hook Hook at which to install the opt-out filter, or null for default opt-in.
 	 * @return array<string, mixed>
 	 */
-	private function fresh_boot( bool $opt_in ): array {
+	private function fresh_boot( ?string $opt_out_hook ): array {
 		$this->assertTrue( function_exists( 'proc_open' ), 'Consumption regression tests require proc_open().' );
 		$core_test_class                      = new \ReflectionClass( \WP_UnitTestCase::class );
 		$test_root                            = dirname( $core_test_class->getFileName(), 2 );
@@ -377,7 +413,7 @@ final class WordpressAbilitiesConsumptionTest extends TestCase {
 
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Fresh processes exercise the actual one-time WordPress registration hooks.
 		$process = proc_open(
-			array( PHP_BINARY, dirname( __DIR__ ) . '/Fixtures/WordpressAbilitiesBootstrap.php', $test_root, wp_json_encode( array( 'opt_in' => $opt_in ) ) ),
+			array( PHP_BINARY, dirname( __DIR__ ) . '/Fixtures/WordpressAbilitiesBootstrap.php', $test_root, wp_json_encode( array( 'opt_out_hook' => $opt_out_hook ) ) ),
 			array(
 				0 => array( 'pipe', 'r' ),
 				1 => array( 'pipe', 'w' ),

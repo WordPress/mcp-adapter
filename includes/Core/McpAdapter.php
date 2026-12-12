@@ -91,18 +91,49 @@ final class McpAdapter {
 			}
 		}
 
-		self::register_wordpress_abilities();
+		self::$instance->schedule_wordpress_abilities();
 
 		return self::$instance;
+	}
+
+	/**
+	 * Schedules canonical ability registration from `wordpress/abilities` at
+	 * `init` priority `PHP_INT_MIN` so later plugins, `plugins_loaded`
+	 * callbacks, and themes (`after_setup_theme`) can filter
+	 * `mcp_adapter_register_wordpress_abilities` while still running before
+	 * any `init` priority 0 code initializes the Abilities API registries.
+	 *
+	 * If `init` has already fired when the adapter is first instantiated,
+	 * registration runs immediately.
+	 *
+	 * @return void
+	 */
+	private function schedule_wordpress_abilities(): void {
+		if ( self::$abilities_registered ) {
+			return;
+		}
+
+		if ( did_action( 'init' ) ) {
+			$this->register_wordpress_abilities();
+			return;
+		}
+
+		if ( false !== has_action( 'init', array( $this, 'register_wordpress_abilities' ) ) ) {
+			return;
+		}
+
+		add_action( 'init', array( $this, 'register_wordpress_abilities' ), PHP_INT_MIN );
 	}
 
 	/**
 	 * Registers canonical abilities from the `wordpress/abilities` package
 	 * once per process, consulting the opt-out filter first.
 	 *
+	 * @internal For use by adapter initialization only.
+	 *
 	 * @return void
 	 */
-	private static function register_wordpress_abilities(): void {
+	public function register_wordpress_abilities(): void {
 		if ( self::$abilities_registered ) {
 			return;
 		}

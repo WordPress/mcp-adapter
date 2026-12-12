@@ -23,21 +23,18 @@ define( 'WP_MCP_AUTOLOAD', false );
 require_once $argv[1] . '/includes/functions.php';
 
 /*
- * The opt-out filter must be in place before the adapter plugin loads: the filter is
- * consulted inside `McpAdapter::instance()` while `muplugins_loaded` fires, and the
- * stock bootstrap activates the plugin at priority 10. Priority 5 wins that race.
+ * Opt-out filters can be installed after the plugin loads (for example on
+ * `plugins_loaded` or `after_setup_theme`) because `McpAdapter` defers its
+ * registration gate until `init` priority `PHP_INT_MIN`.
  */
-tests_add_filter(
-	'muplugins_loaded',
-	static function () use ( $wp_abilities_test_configuration ): void {
-		if ( $wp_abilities_test_configuration['opt_in'] ) {
-			return;
+if ( is_string( $wp_abilities_test_configuration['opt_out_hook'] ?? null ) ) {
+	tests_add_filter(
+		$wp_abilities_test_configuration['opt_out_hook'],
+		static function (): void {
+			add_filter( 'mcp_adapter_register_wordpress_abilities', '__return_false' );
 		}
-
-		add_filter( 'mcp_adapter_register_wordpress_abilities', '__return_false' );
-	},
-	5
-);
+	);
+}
 
 tests_add_filter(
 	'mcp_adapter_default_server_config',
