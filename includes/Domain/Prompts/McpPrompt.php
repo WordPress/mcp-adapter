@@ -321,17 +321,24 @@ final class McpPrompt implements McpComponentInterface {
 	 * Check whether the current request has permission to execute this prompt.
 	 *
 	 * @param mixed $arguments Prompt arguments.
+	 * @param bool $input_error Whether input preparation returned an error.
 	 *
 	 * @return bool|\WP_Error
 	 */
-	public function check_permission( $arguments ) {
-		$args = $this->unwrap_input_if_needed( $arguments );
-		$args = is_array( $args ) ? $args : array();
+	public function check_permission( $arguments, bool &$input_error = false ) {
+		$input_error = false;
+		$args        = $this->unwrap_input_if_needed( $arguments );
+		$args        = is_array( $args ) ? $args : array();
 
 		if ( null !== $this->ability ) {
 			$ability = $this->ability;
 
-			return self::guard( 'mcp_permission_check_failed', static fn() => AbilityPermissionChecker::check( $ability, $args ) );
+			return self::guard(
+				'mcp_permission_check_failed',
+				static function () use ( $ability, $args, &$input_error ) {
+					return AbilityPermissionChecker::check( $ability, $args, $input_error );
+				}
+			);
 		}
 
 		if ( null !== $this->builder ) {

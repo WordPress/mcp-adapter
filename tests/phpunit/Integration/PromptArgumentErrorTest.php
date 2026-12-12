@@ -127,13 +127,49 @@ class PromptArgumentErrorTest extends TestCase {
 	}
 
 	/**
-	 * A denied permission stays Permission Denied.
+	 * Supplying arguments without a schema fails during input preparation.
 	 */
-	public function test_denied_permission_stays_permission_denied(): void {
+	public function test_arguments_without_schema_return_invalid_params(): void {
+		$prompt   = $this->make_prompt( array(), '__return_null' );
+		$response = $this->get_prompt( $prompt, array( 'focus' => 'all' ) );
+
+		$this->assertSame( McpErrorFactory::INVALID_PARAMS, $response['error']['code'] );
+	}
+
+	/**
+	 * Validation filters can use their own error codes.
+	 */
+	public function test_custom_validation_error_returns_invalid_params(): void {
+		global $wp_version;
+		if ( version_compare( $wp_version, '7.1', '<' ) ) {
+			$this->markTestSkipped( 'The input validation filter requires WordPress 7.1 or later.' );
+		}
+
+		$prompt = $this->make_prompt( $this->focus_schema(), '__return_null' );
+		$reject = static fn(): WP_Error => new WP_Error( 'custom_validation', 'Invalid focus.' );
+
+		add_filter( 'wp_ability_validate_input', $reject );
+		try {
+			$response = $this->get_prompt( $prompt, array( 'focus' => 'all' ) );
+		} finally {
+			remove_filter( 'wp_ability_validate_input', $reject );
+		}
+
+		$this->assertSame( McpErrorFactory::INVALID_PARAMS, $response['error']['code'] );
+		$this->assertStringContainsString( 'Invalid focus.', $response['error']['message'] );
+	}
+
+	/**
+	 * A permission error stays Permission Denied regardless of its status.
+	 *
+	 * @dataProvider client_error_statuses
+	 * @param int $status HTTP status in the error data.
+	 */
+	public function test_permission_error_stays_permission_denied( int $status ): void {
 		$prompt = $this->make_prompt(
 			$this->focus_schema(),
 			static fn(): array => array( 'text' => 'briefing' ),
-			'__return_false'
+			static fn(): WP_Error => new WP_Error( 'denied', 'Access denied.', array( 'status' => $status ) )
 		);
 
 		$response = $this->get_prompt( $prompt, array( 'focus' => 'all' ) );

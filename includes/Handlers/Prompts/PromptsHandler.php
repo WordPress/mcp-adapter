@@ -98,10 +98,11 @@ class PromptsHandler {
 		$arguments = $this->callback_arguments( $request_params->getArguments() );
 
 		try {
-			$permission = $mcp_prompt->check_permission( $arguments );
+			$input_error = false;
+			$permission  = $mcp_prompt->check_permission( $arguments, $input_error );
 			if ( true !== $permission ) {
 				// The permission check validates ability input first; report rejected arguments as invalid params.
-				if ( is_wp_error( $permission ) && self::is_invalid_params_error( $permission ) ) {
+				if ( $input_error && is_wp_error( $permission ) ) {
 					return McpErrorFactory::invalid_params( $request_id, $permission->get_error_message() );
 				}
 
@@ -274,7 +275,7 @@ class PromptsHandler {
 	 *
 	 * @since n.e.x.t
 	 *
-	 * @param \WP_Error $error Error from the permission check or prompt execution.
+	 * @param \WP_Error $error Error from prompt execution.
 	 * @return bool
 	 */
 	private static function is_invalid_params_error( \WP_Error $error ): bool {

@@ -58,8 +58,10 @@ Request IDs may be strings, integers, or `null`. Protocol-facing code must pass 
 
 `prompts/get` answers with Invalid Params (`-32602`) when the prompt rejects its arguments. This covers two cases:
 
-- The ability's input schema rejects the arguments. The Abilities API returns an `ability_invalid_input` error, and the adapter reports it as Invalid Params instead of Permission Denied (`-32008`).
+- The ability rejects the arguments during input preparation, including schema validation and custom validation filters.
 - The prompt returns a `WP_Error` whose data has `status` 400 or 422, for example `new WP_Error( 'invalid_focus', 'Invalid focus.', array( 'status' => 400 ) )`.
+
+Errors from the permission callback always map to Permission Denied (`-32008`), even with status 400 or 422.
 
 Any other `WP_Error` returned by the prompt is reported as Internal Error (`-32603`), and a `WP_Error` from the `mcp_adapter_pre_prompt_get` filter stays Internal Error as well. Tools are not affected: `tools/call` reports these errors as a result with `isError: true`.
 
