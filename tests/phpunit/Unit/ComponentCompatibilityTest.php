@@ -57,6 +57,129 @@ final class ThrowingCompatibilityPromptBuilder extends McpPromptBuilder {
 /** Protects component behavior that remains independent of schema representation. */
 final class ComponentCompatibilityTest extends TestCase {
 
+	public function resource_input_schemas(): array {
+		return array(
+			'object'                => array( array( 'type' => 'object' ), array() ),
+			'nullable'              => array( array( 'type' => array( 'object', 'null' ) ), null ),
+			'no schema'             => array( array(), null ),
+			'default'               => array(
+				array(
+					'type'    => 'object',
+					'default' => array(),
+				),
+				array(),
+			),
+			'oneOf nullable object' => array(
+				array(
+					'oneOf' => array(
+						array( 'type' => 'null' ),
+						array( 'type' => 'object' ),
+					),
+				),
+				null,
+			),
+		);
+	}
+
+	/** @dataProvider resource_input_schemas */
+	public function test_ability_backed_resource_with_object_input_schema_executes( array $input_schema, $expected_input ): void {
+		$this->register_ability_in_hook(
+			'test/resource-object-schema',
+			array(
+				'label'               => 'Resource Object Schema',
+				'description'         => 'Ability-backed resource with an object input schema',
+				'category'            => 'test',
+				'input_schema'        => $input_schema,
+				'execute_callback'    => static function ( $input = null ) use ( $expected_input ) {
+					return $expected_input === $input ? 'object schema content' : 'unexpected input';
+				},
+				'permission_callback' => static function ( $input = null ) use ( $expected_input, $input_schema ) {
+					// Core applies defaults on execution, after the direct permission check.
+					return $expected_input === $input || ( array_key_exists( 'default', $input_schema ) && null === $input );
+				},
+				'meta'                => array(
+					'mcp' => array(
+						'public' => true,
+						'type'   => 'resource',
+						'uri'    => 'WordPress://local/resource-object-schema',
+					),
+				),
+			)
+		);
+
+		try {
+			$ability = wp_get_ability( 'test/resource-object-schema' );
+			$this->assertNotNull( $ability );
+
+			$mcp_resource = McpResource::fromAbility( $ability );
+			$this->assertNotWPError( $mcp_resource );
+
+			// The uri is protocol-level; only the schema determines ability input.
+			$permission = $mcp_resource->check_permission( array( 'uri' => 'WordPress://local/resource-object-schema' ) );
+			$this->assertTrue( $permission );
+
+			$result = $mcp_resource->execute( array( 'uri' => 'WordPress://local/resource-object-schema' ) );
+			$this->assertNotWPError( $result );
+			$this->assertSame( 'object schema content', $result );
+		} finally {
+			wp_unregister_ability( 'test/resource-object-schema' );
+		}
+	}
+
+	/** Core 7.1–7.2 hands wp_ability_normalize_input null for omitted resource input. */
+	public function test_ability_backed_resource_lets_normalize_input_filter_fill_omitted_input(): void {
+		$wp_version = (string) preg_replace( '/-.*$/', '', get_bloginfo( 'version' ) );
+		if ( version_compare( $wp_version, '7.1', '<' ) || version_compare( $wp_version, '7.3', '>=' ) ) {
+			$this->markTestSkipped( 'Requires the wp_ability_normalize_input filter to receive null for omitted input (WordPress 7.1–7.2).' );
+		}
+
+		$this->register_ability_in_hook(
+			'test/resource-filtered-input',
+			array(
+				'label'               => 'Resource Filtered Input',
+				'description'         => 'Ability-backed resource whose input is filled by a filter',
+				'category'            => 'test',
+				'input_schema'        => array(
+					'type'       => 'object',
+					'properties' => array( 'mode' => array( 'type' => 'string' ) ),
+					'required'   => array( 'mode' ),
+				),
+				'execute_callback'    => static function ( $input = null ) {
+					return is_array( $input ) && isset( $input['mode'] ) ? $input['mode'] : 'unexpected input';
+				},
+				'permission_callback' => '__return_true',
+				'meta'                => array(
+					'mcp' => array(
+						'public' => true,
+						'type'   => 'resource',
+						'uri'    => 'WordPress://local/resource-filtered-input',
+					),
+				),
+			)
+		);
+
+		$filled_input = static function ( $input, $ability_name ) {
+			return null === $input && 'test/resource-filtered-input' === $ability_name ? array( 'mode' => 'filled' ) : $input;
+		};
+		add_filter( 'wp_ability_normalize_input', $filled_input, 10, 2 );
+
+		try {
+			$ability = wp_get_ability( 'test/resource-filtered-input' );
+			$this->assertNotNull( $ability );
+
+			$mcp_resource = McpResource::fromAbility( $ability );
+			$this->assertNotWPError( $mcp_resource );
+
+			$result = $mcp_resource->execute( array( 'uri' => 'WordPress://local/resource-filtered-input' ) );
+			$this->assertNotWPError( $result );
+			$this->assertSame( 'filled', $result );
+		} finally {
+			remove_filter( 'wp_ability_normalize_input', $filled_input, 10 );
+			wp_unregister_ability( 'test/resource-filtered-input' );
+		}
+	}
+
+
 	/** All converters reject malformed adapter metadata before indexing it. */
 	public function test_ability_mcp_meta_must_be_an_array(): void {
 		foreach ( array( new \stdClass(), 'bad', 42 ) as $meta ) {
