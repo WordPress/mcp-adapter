@@ -615,6 +615,11 @@ final class ComponentCompatibilityTest extends TestCase {
 		$this->assertInstanceOf( WP_Error::class, $build_error );
 		$this->assertSame( 'mcp_prompt_builder_failed', $build_error->get_error_code() );
 
+		DummyErrorHandler::reset();
+		$this->makeServer( array(), array(), array( $build_failure ) );
+		$this->assertSame( 'The callback threw an exception.', DummyErrorHandler::$logs[0]['message'] );
+		$this->assertSame( 'build failed', DummyErrorHandler::$logs[0]['context']['error_data']['exception_message'] );
+
 		$callback_failure = new class() implements McpPromptBuilderInterface {
 			public function build(): array {
 				return array( 'name' => 'callback-failure' );
