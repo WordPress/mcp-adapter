@@ -16,6 +16,7 @@ use WP\MCP\Domain\Tools\McpTool;
 use WP\MCP\Handlers\Prompts\PromptsHandler;
 use WP\MCP\Handlers\Resources\ResourcesHandler;
 use WP\MCP\Handlers\Tools\ToolsHandler;
+use WP\MCP\Infrastructure\ErrorHandling\Contracts\McpErrorHandlerInterface;
 use WP\MCP\Infrastructure\ErrorHandling\McpErrorFactory;
 use WP\MCP\Tests\Fixtures\DummyErrorHandler;
 use WP\MCP\Tests\TestCase;
@@ -827,5 +828,64 @@ final class HandlerCompatibilityTest extends TestCase {
 		$this->assertTrue( $tool_result['isError'] );
 		$this->assertSame( McpErrorFactory::PERMISSION_DENIED, $resource_result['error']['code'] );
 		$this->assertSame( McpErrorFactory::PERMISSION_DENIED, $prompt_result['error']['code'] );
+	}
+
+	/** A logger that throws does not replace the permission-denied response of a resource or a prompt. */
+	public function test_failing_logger_keeps_permission_denied_response(): void {
+		$denied   = static fn(): WP_Error => new WP_Error( 'fixture_denied', 'Not allowed here.' );
+		$resource = McpResource::fromArray(
+			array(
+				'uri'        => 'fixture://denied-with-reason',
+				'handler'    => static fn(): string => 'should not run',
+				'permission' => $denied,
+			)
+		);
+		$prompt   = McpPrompt::fromArray(
+			array(
+				'name'       => 'denied-prompt-with-reason',
+				'handler'    => static fn(): array => array( 'text' => 'should not run' ),
+				'permission' => $denied,
+			)
+		);
+		$this->assertInstanceOf( McpResource::class, $resource );
+		$this->assertInstanceOf( McpPrompt::class, $prompt );
+		$server                = $this->makeServer( array(), array( $resource ), array( $prompt ) );
+		$server->error_handler = new class() implements McpErrorHandlerInterface {
+			public function log( string $message, array $context = array(), string $type = 'error' ): void {
+				throw new \RuntimeException( 'Logger unavailable' );
+			}
+		};
+		$schema                = $this->schema();
+		$context               = $this->request_context( $server );
+
+		$resource_result = ( new ResourcesHandler( $server ) )->read_resource(
+			$schema->fromArray(
+				ReadResourceRequest::class,
+				array(
+					'jsonrpc' => '2.0',
+					'id'      => 8,
+					'method'  => 'resources/read',
+					'params'  => array( 'uri' => 'fixture://denied-with-reason' ),
+				)
+			),
+			$context
+		);
+		$prompt_result   = ( new PromptsHandler( $server ) )->get_prompt(
+			$schema->fromArray(
+				GetPromptRequest::class,
+				array(
+					'jsonrpc' => '2.0',
+					'id'      => 9,
+					'method'  => 'prompts/get',
+					'params'  => array( 'name' => 'denied-prompt-with-reason', 'arguments' => array() ),
+				)
+			),
+			$context
+		);
+
+		$this->assertSame( McpErrorFactory::PERMISSION_DENIED, $resource_result['error']['code'] );
+		$this->assertSame( 'Permission denied: Not allowed here.', $resource_result['error']['message'] );
+		$this->assertSame( McpErrorFactory::PERMISSION_DENIED, $prompt_result['error']['code'] );
+		$this->assertSame( 'Permission denied: Not allowed here.', $prompt_result['error']['message'] );
 	}
 }

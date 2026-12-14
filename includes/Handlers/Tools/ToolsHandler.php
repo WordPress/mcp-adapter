@@ -120,7 +120,8 @@ class ToolsHandler {
 
 			$mcp_tool = $this->mcp->get_mcp_tool( $tool_name );
 			if ( ! $mcp_tool || ! $mcp_tool->is_available_for( $request_context->schema() ) ) {
-				$this->mcp->get_error_handler()->log(
+				$this->log_without_throwing(
+					$this->mcp->get_error_handler(),
 					'Tool not found',
 					array(
 						'tool_name' => $tool_name,
@@ -153,7 +154,8 @@ class ToolsHandler {
 				if ( is_wp_error( $permission ) ) {
 					$error_message = $permission->get_error_message();
 
-					$this->mcp->get_error_handler()->log(
+					$this->log_without_throwing(
+						$this->mcp->get_error_handler(),
 						'Tool permission check failed',
 						array(
 							'tool_name'      => $tool_name,
@@ -238,7 +240,8 @@ class ToolsHandler {
 			}
 
 			if ( is_wp_error( $result ) ) {
-				$this->mcp->get_error_handler()->log(
+				$this->log_without_throwing(
+					$this->mcp->get_error_handler(),
 					'Tool execution returned WP_Error',
 					array(
 						'tool_name'     => $tool_name,
@@ -386,7 +389,8 @@ class ToolsHandler {
 				'structuredContent' => json_decode( $json_text, false, 512, JSON_THROW_ON_ERROR ),
 			);
 		} catch ( \Throwable $exception ) {
-			$this->mcp->get_error_handler()->log(
+			$this->log_without_throwing(
+				$this->mcp->get_error_handler(),
 				'Error calling tool',
 				array(
 					'tool'      => $request_params->getName(),

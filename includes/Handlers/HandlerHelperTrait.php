@@ -110,4 +110,25 @@ trait HandlerHelperTrait {
 			'session_id' => $transport_meta['session_id'] ?? null,
 		);
 	}
+
+	/**
+	 * Log through an error handler without letting a failing logger replace the response.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param \WP\MCP\Infrastructure\ErrorHandling\Contracts\McpErrorHandlerInterface $error_handler The error handler for logging.
+	 * @param string                                                                  $message       The log message.
+	 * @param array<int|string, mixed>                                                $context       Additional context data.
+	 * @param string                                                                  $type          The log type.
+	 *
+	 * @return void
+	 */
+	protected function log_without_throwing( McpErrorHandlerInterface $error_handler, string $message, array $context = array(), string $type = 'error' ): void {
+		try {
+			$error_handler->log( $message, $context, $type );
+		} catch ( \Throwable $logging_error ) {
+			// The handler still owes the client its response when the configured logger fails.
+			return;
+		}
+	}
 }

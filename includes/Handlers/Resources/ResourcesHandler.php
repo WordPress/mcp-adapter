@@ -145,7 +145,8 @@ class ResourcesHandler {
 				if ( is_wp_error( $has_permission ) ) {
 					$error_message = $has_permission->get_error_message();
 
-					$this->mcp->get_error_handler()->log(
+					$this->log_without_throwing(
+						$this->mcp->get_error_handler(),
 						'Resource permission check failed',
 						array(
 							'uri'           => $uri,
@@ -199,7 +200,8 @@ class ResourcesHandler {
 
 			// Handle WP_Error objects returned by McpResource execution.
 			if ( is_wp_error( $contents ) ) {
-				$this->mcp->get_error_handler()->log(
+				$this->log_without_throwing(
+					$this->mcp->get_error_handler(),
 					'Resource execution returned WP_Error object',
 					array(
 						'uri'           => $uri,
@@ -223,7 +225,8 @@ class ResourcesHandler {
 			$content_data = $this->convert_contents( $contents, $resource->getUri() );
 			return array( 'contents' => $content_data );
 		} catch ( \Throwable $exception ) {
-			$this->mcp->get_error_handler()->log(
+			$this->log_without_throwing(
+				$this->mcp->get_error_handler(),
 				'Error reading resource',
 				array(
 					'uri'       => $uri,

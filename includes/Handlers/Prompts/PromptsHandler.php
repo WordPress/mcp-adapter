@@ -105,7 +105,8 @@ class PromptsHandler {
 				if ( is_wp_error( $permission ) ) {
 					$message = $permission->get_error_message();
 
-					$this->mcp->get_error_handler()->log(
+					$this->log_without_throwing(
+						$this->mcp->get_error_handler(),
 						'Prompt permission check failed',
 						array(
 							'prompt_name'   => $prompt_name,
@@ -149,7 +150,8 @@ class PromptsHandler {
 			 */
 			$result = apply_filters( 'mcp_adapter_prompt_get_result', $result, $arguments, $prompt_name, $mcp_prompt, $this->mcp );
 			if ( is_wp_error( $result ) ) {
-				$this->mcp->get_error_handler()->log(
+				$this->log_without_throwing(
+					$this->mcp->get_error_handler(),
 					'Prompt execution returned WP_Error',
 					array(
 						'prompt_name'   => $prompt_name,
@@ -165,7 +167,8 @@ class PromptsHandler {
 			$result = is_array( $result ) ? $result : array( 'result' => $result );
 			return $this->normalize_result( $result, $prompt, $prompt_name );
 		} catch ( \Throwable $throwable ) {
-			$this->mcp->get_error_handler()->log(
+			$this->log_without_throwing(
+				$this->mcp->get_error_handler(),
 				'Prompt execution failed',
 				array(
 					'prompt_name' => $prompt_name,
