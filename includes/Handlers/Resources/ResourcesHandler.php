@@ -113,6 +113,7 @@ class ResourcesHandler {
 	public function read_resource( ReadResourceRequest $request, McpRequestContext $request_context ): array {
 		$params         = $request->getParams();
 		$request_id     = $request->getId();
+		$log_context    = $this->request_log_context( $this->mcp, $request_context, $request_id );
 		$uri            = $params->getUri();
 		$request_params = array( 'uri' => $params->getUri() );
 		$meta           = $params->getMeta();
@@ -143,6 +144,17 @@ class ResourcesHandler {
 
 				if ( is_wp_error( $has_permission ) ) {
 					$error_message = $has_permission->get_error_message();
+
+					$this->log_without_throwing(
+						$this->mcp->get_error_handler(),
+						'Resource permission check failed',
+						array(
+							'uri'           => $uri,
+							'error_code'    => $has_permission->get_error_code(),
+							'error_message' => $has_permission->get_error_message(),
+							'error_data'    => $has_permission->get_error_data(),
+						) + $log_context
+					);
 				}
 
 				return McpErrorFactory::permission_denied( $request_id, $error_message );
@@ -188,13 +200,15 @@ class ResourcesHandler {
 
 			// Handle WP_Error objects returned by McpResource execution.
 			if ( is_wp_error( $contents ) ) {
-				$this->mcp->get_error_handler()->log(
+				$this->log_without_throwing(
+					$this->mcp->get_error_handler(),
 					'Resource execution returned WP_Error object',
 					array(
 						'uri'           => $uri,
 						'error_code'    => $contents->get_error_code(),
 						'error_message' => $contents->get_error_message(),
-					)
+						'error_data'    => $contents->get_error_data(),
+					) + $log_context
 				);
 
 				return McpErrorFactory::internal_error( $request_id, $contents->get_error_message() );
@@ -211,12 +225,13 @@ class ResourcesHandler {
 			$content_data = $this->convert_contents( $contents, $resource->getUri() );
 			return array( 'contents' => $content_data );
 		} catch ( \Throwable $exception ) {
-			$this->mcp->get_error_handler()->log(
+			$this->log_without_throwing(
+				$this->mcp->get_error_handler(),
 				'Error reading resource',
 				array(
 					'uri'       => $uri,
 					'exception' => $exception->getMessage(),
-				)
+				) + $log_context
 			);
 
 			return McpErrorFactory::internal_error( $request_id, 'Failed to read resource' );
