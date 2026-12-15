@@ -46,11 +46,14 @@ trait ThrowableGuardTrait {
 	 * @return T|\WP_Error The callback result, or a WP_Error with fixed text that carries the exception text in its data.
 	 */
 	private static function guard( string $error_code, callable $callback ) {
+		$client_message = 'The callback threw an exception.';
+
 		try {
 			$result = $callback();
 		} catch ( \Throwable $throwable ) {
-			return self::callback_exception_error(
+			return new WP_Error(
 				$error_code,
+				$client_message,
 				array(
 					'error_type'        => get_class( $throwable ),
 					'exception_message' => $throwable->getMessage(),
@@ -58,26 +61,18 @@ trait ThrowableGuardTrait {
 			);
 		}
 
-		if ( $result instanceof WP_Error && 'ability_callback_exception' === $result->get_error_code() ) {
-			return self::callback_exception_error(
-				'ability_callback_exception',
-				array( 'exception_message' => $result->get_error_message() )
-			);
+		if ( ! $result instanceof WP_Error || 'ability_callback_exception' !== $result->get_error_code() ) {
+			return $result;
 		}
 
-		return $result;
-	}
+		// A nested tool may already have guarded this error. Keep its original cause.
+		$data = $result->get_error_data();
+		if ( ! is_array( $data ) || ! isset( $data['exception_message'] ) ) {
+			$data = array( 'exception_message' => $result->get_error_message() );
+		} elseif ( $client_message === $result->get_error_message() ) {
+			return $result;
+		}
 
-	/**
-	 * Build the WP_Error for a callback that threw.
-	 *
-	 * @since n.e.x.t
-	 *
-	 * @param string               $error_code Error code.
-	 * @param array<string, mixed> $data       Detail for the error handler, never sent to the client.
-	 * @return \WP_Error Error whose message is safe to return to the client.
-	 */
-	private static function callback_exception_error( string $error_code, array $data ): WP_Error {
-		return new WP_Error( $error_code, 'The callback threw an exception.', $data );
+		return new WP_Error( 'ability_callback_exception', $client_message, $data );
 	}
 }

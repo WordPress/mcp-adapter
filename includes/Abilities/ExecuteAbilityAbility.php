@@ -169,7 +169,11 @@ final class ExecuteAbilityAbility {
 
 		if ( is_wp_error( $result ) ) {
 			$error_data = $result->get_error_data();
-			if ( is_array( $error_data ) && isset( $error_data['exception_message'] ) ) {
+			if (
+				in_array( $result->get_error_code(), array( 'mcp_execution_failed', 'ability_callback_exception' ), true )
+				&& is_array( $error_data )
+				&& isset( $error_data['exception_message'] )
+			) {
 				self::log_exception( $ability_name, $error_data );
 			}
 
@@ -287,7 +291,7 @@ final class ExecuteAbilityAbility {
 		try {
 			$error_handler->log(
 				'Ability execution threw an exception',
-				array( 'ability_name' => $ability_name ) + $error_data + $log_context
+				array( 'ability_name' => $ability_name ) + $log_context + $error_data
 			);
 		} catch ( \Throwable $logging_error ) {
 			// Keep the tool error response intact if the configured logger fails.
