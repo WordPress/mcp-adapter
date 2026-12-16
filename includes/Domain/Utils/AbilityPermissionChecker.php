@@ -33,22 +33,10 @@ final class AbilityPermissionChecker {
 	 * @return bool|\WP_Error
 	 */
 	public static function check( \WP_Ability $ability, $arguments ) {
-		$input = AbilityArgumentNormalizer::normalize( $ability, $arguments );
-
-		// @phpstan-ignore function.alreadyNarrowedType (@todo remove when minimum version is WP7.2)
-		if ( method_exists( $ability, 'prepare_input' ) ) {
-			$input = $ability->prepare_input( $input );
-			return is_wp_error( $input ) ? self::mark_input_error( $input ) : $ability->check_permissions( $input );
-		}
-
-		$input = $ability->normalize_input( $input );
+		$input = self::prepare_input( $ability, AbilityArgumentNormalizer::normalize( $ability, $arguments ) );
 		if ( is_wp_error( $input ) ) {
-			return self::mark_input_error( $input );
-		}
-
-		$validity = $ability->validate_input( $input );
-		if ( is_wp_error( $validity ) ) {
-			return self::mark_input_error( $validity );
+			$input->add_data( true, self::INPUT_ERROR_DATA_KEY );
+			return $input;
 		}
 
 		return $ability->check_permissions( $input );
@@ -67,14 +55,28 @@ final class AbilityPermissionChecker {
 	}
 
 	/**
-	 * Tag an input preparation error without altering its primary code, message, or data.
+	 * Prepare normalized input using the public WordPress 7.2 API or the pre-7.2 fallback.
 	 *
-	 * @param \WP_Error $error Error from input preparation.
-	 * @return \WP_Error The same error instance.
+	 * @param \WP_Ability $ability Ability being checked.
+	 * @param mixed       $input   Normalized MCP input.
+	 * @return mixed|\WP_Error
 	 */
-	private static function mark_input_error( \WP_Error $error ): \WP_Error {
-		$error->add_data( true, self::INPUT_ERROR_DATA_KEY );
+	private static function prepare_input( \WP_Ability $ability, $input ) {
+		// @phpstan-ignore function.alreadyNarrowedType (@todo remove when minimum version is WP7.2)
+		if ( method_exists( $ability, 'prepare_input' ) ) {
+			return $ability->prepare_input( $input );
+		}
 
-		return $error;
+		$input = $ability->normalize_input( $input );
+		if ( is_wp_error( $input ) ) {
+			return $input;
+		}
+
+		$validity = $ability->validate_input( $input );
+		if ( is_wp_error( $validity ) ) {
+			return $validity;
+		}
+
+		return $input;
 	}
 }
