@@ -11,6 +11,7 @@ declare( strict_types=1 );
 namespace WP\MCP\Domain\Resources;
 
 use WP\MCP\Domain\Contracts\McpComponentInterface;
+use WP\MCP\Domain\Utils\AbilityArgumentNormalizer;
 use WP\MCP\Domain\Utils\McpValidator;
 use WP\MCP\Domain\Utils\RevisionProjectionTrait;
 use WP\MCP\Domain\Utils\ThrowableGuardTrait;
@@ -251,11 +252,11 @@ final class McpResource implements McpComponentInterface {
 	 * @return mixed
 	 */
 	public function execute( $arguments ) {
-		// Ability-backed resources match existing behavior: no args passed to abilities.
+		// The resources/read params are not passed to the ability.
 		if ( null !== $this->ability ) {
 			$ability = $this->ability;
 
-			return self::guard( 'mcp_execution_failed', static fn() => $ability->execute() );
+			return self::guard( 'mcp_execution_failed', static fn() => self::execute_ability( $ability ) );
 		}
 
 		if ( null !== $this->handler ) {
@@ -268,6 +269,67 @@ final class McpResource implements McpComponentInterface {
 	}
 
 	/**
+	 * Executes an ability-backed resource, passing `null` as the input.
+	 *
+	 * If the ability rejects `null` because its schema needs an object or array,
+	 * it is run again with an empty array.
+	 *
+	 * @param \WP_Ability $ability The ability backing the resource.
+	 *
+	 * @return mixed
+	 */
+	private static function execute_ability( \WP_Ability $ability ) {
+		$result = $ability->execute( null );
+
+		if ( ! is_wp_error( $result ) || 'ability_invalid_input' !== $result->get_error_code() ) {
+			return $result;
+		}
+
+		return self::fallback_empty_array( $ability, $result, static fn( $args ) => $ability->execute( $args ) );
+	}
+
+	/**
+	 * Checks permission for an ability-backed resource, passing `null` as the input.
+	 *
+	 * Falls back to an empty array the same way as {@see self::execute_ability()}.
+	 *
+	 * @param \WP_Ability $ability The ability backing the resource.
+	 *
+	 * @return bool|\WP_Error
+	 */
+	private static function check_ability_permission( \WP_Ability $ability ) {
+		$result = $ability->check_permissions( null );
+
+		if ( true === $result ) {
+			return true;
+		}
+
+		return self::fallback_empty_array( $ability, $result, static fn( $args ) => $ability->check_permissions( $args ) );
+	}
+
+	/**
+	 * Retries an ability call with an empty array, if the schema does not accept `null`.
+	 *
+	 * @param \WP_Ability $ability  The ability being called.
+	 * @param mixed        $result  The result from the `null` attempt.
+	 * @param callable     $callback Ability call to retry with the fallback input.
+	 *
+	 * @return mixed
+	 */
+	private static function fallback_empty_array( \WP_Ability $ability, $result, callable $callback ) {
+		$fallback = AbilityArgumentNormalizer::normalize( $ability, null );
+		if ( array() !== $fallback ) {
+			return $result;
+		}
+
+		if ( true === rest_validate_value_from_schema( null, $ability->get_input_schema(), 'input' ) ) {
+			return $result;
+		}
+
+		return $callback( $fallback );
+	}
+
+	/**
 	 * Check whether the current request has permission to read this resource.
 	 *
 	 * @param mixed $arguments Read arguments (may be empty).
@@ -275,11 +337,11 @@ final class McpResource implements McpComponentInterface {
 	 * @return bool|\WP_Error
 	 */
 	public function check_permission( $arguments ) {
-		// Ability-backed resources match existing behavior: no args passed to abilities.
+		// The resources/read params are not passed to the ability.
 		if ( null !== $this->ability ) {
 			$ability = $this->ability;
 
-			return self::guard( 'mcp_permission_check_failed', static fn() => $ability->check_permissions() );
+			return self::guard( 'mcp_permission_check_failed', static fn() => self::check_ability_permission( $ability ) );
 		}
 
 		if ( null !== $this->permission_callback ) {
