@@ -10,7 +10,12 @@ declare( strict_types=1 );
 namespace WP\MCP\Tests\Unit\Abilities;
 
 use WP\MCP\Abilities\ExecuteAbilityAbility;
+use WP\MCP\Core\McpRequestContext;
+use WP\MCP\Handlers\Tools\ToolsHandler;
+use WP\MCP\Infrastructure\ErrorHandling\ErrorLogMcpErrorHandler;
+use WP\MCP\Tests\Fixtures\DummyErrorHandler;
 use WP\MCP\Tests\TestCase;
+use WP\McpSchema\Record\CallToolRequest;
 use WP_Error;
 
 /**
@@ -316,42 +321,64 @@ final class ExecuteAbilityAbilityTest extends TestCase {
 		$this->assertStringContainsString( 'not found', $result['error'] );
 	}
 
-	public function test_execute_with_ability_returning_wp_error(): void {
-		// Create a mock ability that returns WP_Error
+	public static function data_returned_errors(): array {
+		return array(
+			'ordinary error'              => array( 'execution_failed', 'Custom execution error', false ),
+			'forwarded core exception'    => array( 'ability_callback_exception', 'The callback threw an exception.', true ),
+			'forwarded adapter exception' => array( 'mcp_execution_failed', 'The callback threw an exception.', true ),
+			'core error with diagnostics' => array( 'ability_callback_exception', 'Private callback detail', true ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_returned_errors
+	 */
+	public function test_execute_with_ability_returning_wp_error( string $code, string $message, bool $should_log ): void {
 		$this->register_ability_in_hook(
 			'test/wp-error-execution',
 			array(
 				'label'               => 'WP Error Execution Test',
 				'description'         => 'Returns WP_Error for execution',
 				'category'            => 'test',
-				'execute_callback'    => static function () {
-					return new WP_Error( 'execution_failed', 'Custom execution error' );
-				},
-				'permission_callback' => static function () {
-					return true; },
-				'meta'                => array(
-					'mcp' => array(
-						'public' => true, // Expose via MCP for testing
-					),
+				'execute_callback'    => static fn() => new WP_Error(
+					$code,
+					$message,
+					array(
+						'exception_message' => 'Original failure',
+						'request_id'        => 'upstream',
+					)
 				),
+				'permission_callback' => '__return_true',
 			)
 		);
 
-		$result = ExecuteAbilityAbility::execute(
-			array(
-				'ability_name' => 'test/wp-error-execution',
-				'parameters'   => array(),
-			)
-		);
+		$log          = tmpfile();
+		$previous_log = ini_set( 'error_log', stream_get_meta_data( $log )['uri'] );
+		try {
+			$result = ExecuteAbilityAbility::with_error_handler(
+				new ErrorLogMcpErrorHandler(),
+				static fn() => ExecuteAbilityAbility::execute( array( 'ability_name' => 'test/wp-error-execution' ) ),
+				array( 'request_id' => 11 )
+			);
 
-		$this->assertIsArray( $result );
-		$this->assertArrayHasKey( 'success', $result );
-		$this->assertArrayHasKey( 'error', $result );
-		$this->assertFalse( $result['success'] );
-		$this->assertEquals( 'Custom execution error', $result['error'] );
+			$this->assertFalse( $result['success'] );
+			$entry = stream_get_contents( $log );
+			if ( ! $should_log ) {
+				$this->assertSame( 'Custom execution error', $result['error'] );
+				$this->assertSame( '', $entry );
+				return;
+			}
 
-		// Clean up
-		wp_unregister_ability( 'test/wp-error-execution' );
+			$this->assertSame( 'The callback threw an exception.', $result['error'] );
+			preg_match( '/\{.*\}/', $entry, $matches );
+			$context = json_decode( $matches[0], true, 512, JSON_THROW_ON_ERROR );
+			$this->assertSame( 'Original failure', $context['exception_message'] );
+			$this->assertSame( 11, $context['request_id'] );
+		} finally {
+			ini_set( 'error_log', $previous_log );
+			fclose( $log );
+			wp_unregister_ability( 'test/wp-error-execution' );
+		}
 	}
 
 	public function test_execute_with_ability_throwing_exception(): void {
@@ -386,10 +413,72 @@ final class ExecuteAbilityAbilityTest extends TestCase {
 		$this->assertArrayHasKey( 'success', $result );
 		$this->assertArrayHasKey( 'error', $result );
 		$this->assertFalse( $result['success'] );
-		$this->assertStringContainsString( 'Test execution exception', $result['error'] );
+		$this->assertSame( 'The callback threw an exception.', $result['error'] );
 
 		// Clean up
 		wp_unregister_ability( 'test/exception-execution' );
+	}
+
+	public function test_execute_through_server_logs_exception_to_server_error_handler(): void {
+		$this->register_ability_in_hook(
+			'test/server-exception-execution',
+			array(
+				'label'               => 'Server Exception Execution Test',
+				'description'         => 'Throws exception to verify server error handler logging',
+				'category'            => 'test',
+				'execute_callback'    => static function () {
+					throw new \RuntimeException( 'Server logged boom' );
+				},
+				'permission_callback' => '__return_true',
+				'meta'                => array(
+					'mcp' => array(
+						'public' => true,
+					),
+				),
+			)
+		);
+
+		try {
+			DummyErrorHandler::reset();
+			$server  = $this->makeServer( array( 'mcp-adapter/execute-ability' ) );
+			$handler = new ToolsHandler( $server );
+			$request = $this->schema()->fromArray(
+				CallToolRequest::class,
+				array(
+					'jsonrpc' => '2.0',
+					'id'      => 11,
+					'method'  => 'tools/call',
+					'params'  => array(
+						'name'      => 'mcp-adapter-execute-ability',
+						'arguments' => array(
+							'ability_name' => 'test/server-exception-execution',
+							'parameters'   => array(),
+						),
+					),
+				)
+			);
+
+			$request_context = new McpRequestContext(
+				$this->schema(),
+				new \stdClass(),
+				null,
+				'test',
+				array( 'session_id' => 'session-execute-ability' )
+			);
+			$response        = $handler->call_tool( $request, $request_context );
+
+			$this->assertTrue( $response['isError'] );
+			$this->assertSame( 'The callback threw an exception.', $response['content'][0]['text'] );
+			$this->assertCount( 1, DummyErrorHandler::$logs );
+			$this->assertSame( 'Ability execution threw an exception', DummyErrorHandler::$logs[0]['message'] );
+			$this->assertSame( 'test/server-exception-execution', DummyErrorHandler::$logs[0]['context']['ability_name'] );
+			$this->assertStringContainsString( 'Server logged boom', DummyErrorHandler::$logs[0]['context']['exception_message'] );
+			$this->assertSame( $server->get_server_id(), DummyErrorHandler::$logs[0]['context']['server_id'] );
+			$this->assertSame( 11, DummyErrorHandler::$logs[0]['context']['request_id'] );
+			$this->assertSame( 'session-execute-ability', DummyErrorHandler::$logs[0]['context']['session_id'] );
+		} finally {
+			wp_unregister_ability( 'test/server-exception-execution' );
+		}
 	}
 
 	public function test_ability_has_correct_schema(): void {

@@ -88,6 +88,7 @@ class PromptsHandler {
 	public function get_prompt( GetPromptRequest $request, McpRequestContext $request_context ): array {
 		$request_params = $request->getParams();
 		$request_id     = $request->getId();
+		$log_context    = $this->request_log_context( $this->mcp, $request_context, $request_id );
 		$prompt_name    = trim( $request_params->getName() );
 
 		$mcp_prompt = $this->mcp->get_mcp_prompt( $prompt_name );
@@ -101,12 +102,27 @@ class PromptsHandler {
 		try {
 			$permission = $mcp_prompt->check_permission( $arguments );
 			if ( true !== $permission ) {
-				// The permission check validates ability input first; report rejected arguments as invalid params.
-				if ( is_wp_error( $permission ) && AbilityPermissionChecker::is_input_error( $permission ) ) {
-					return McpErrorFactory::invalid_params( $request_id, $permission->get_error_message() );
+				$message = 'Access denied for prompt: ' . $prompt_name;
+				if ( is_wp_error( $permission ) ) {
+					// The permission check validates ability input first; report rejected arguments as invalid params.
+					if ( AbilityPermissionChecker::is_input_error( $permission ) ) {
+						return McpErrorFactory::invalid_params( $request_id, $permission->get_error_message() );
+					}
+
+					$message = $permission->get_error_message();
+
+					$this->log_without_throwing(
+						$this->mcp->get_error_handler(),
+						'Prompt permission check failed',
+						array(
+							'prompt_name'   => $prompt_name,
+							'error_code'    => $permission->get_error_code(),
+							'error_message' => $permission->get_error_message(),
+							'error_data'    => $permission->get_error_data(),
+						) + $log_context
+					);
 				}
 
-				$message = is_wp_error( $permission ) ? $permission->get_error_message() : 'Access denied for prompt: ' . $prompt_name;
 				return McpErrorFactory::permission_denied( $request_id, $message );
 			}
 
@@ -140,13 +156,15 @@ class PromptsHandler {
 			 */
 			$result = apply_filters( 'mcp_adapter_prompt_get_result', $result, $arguments, $prompt_name, $mcp_prompt, $this->mcp );
 			if ( is_wp_error( $result ) ) {
-				$this->mcp->get_error_handler()->log(
+				$this->log_without_throwing(
+					$this->mcp->get_error_handler(),
 					'Prompt execution returned WP_Error',
 					array(
 						'prompt_name'   => $prompt_name,
 						'error_code'    => $result->get_error_code(),
 						'error_message' => $result->get_error_message(),
-					)
+						'error_data'    => $result->get_error_data(),
+					) + $log_context
 				);
 
 				if ( self::is_invalid_params_error( $result ) ) {
@@ -159,13 +177,14 @@ class PromptsHandler {
 			$result = is_array( $result ) ? $result : array( 'result' => $result );
 			return $this->normalize_result( $result, $prompt, $prompt_name );
 		} catch ( \Throwable $throwable ) {
-			$this->mcp->get_error_handler()->log(
+			$this->log_without_throwing(
+				$this->mcp->get_error_handler(),
 				'Prompt execution failed',
 				array(
 					'prompt_name' => $prompt_name,
 					'arguments'   => $arguments,
 					'error'       => $throwable->getMessage(),
-				)
+				) + $log_context
 			);
 
 			return McpErrorFactory::internal_error( $request_id, 'Prompt execution failed' );
