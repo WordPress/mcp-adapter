@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file, per [the Keep a Changelog standard](http://keepachangelog.com/), and will adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.4] - 2026-12-16
+
+### Fixed
+- When an ability callback, direct handler, prompt builder, or permission callback throws, clients now receive `The callback threw an exception.` The server's error handler receives the original message in `exception_message`. Callbacks can still return a `WP_Error` with a message for the client ([#494](https://github.com/WordPress/mcp-adapter/pull/494)).
+- An `initialize` request with a non-object `params` value now returns a validation error (`-32602`) identifying the expected and received types. Unexpected failures while building the request context or validating the request go to the server's error handler, and the client receives `Invalid params` ([#492](https://github.com/WordPress/mcp-adapter/pull/492)).
+- If the configured error handler throws while logging a tool, resource, or prompt failure, the client still receives the original error response ([#494](https://github.com/WordPress/mcp-adapter/pull/494)).
+
+### Developer
+- **Deprecated** `McpVersionNegotiator::requires_protocol_version_header()` and `McpVersionNegotiator::PROTOCOL_VERSION_HEADER_SINCE`. Calling the method now triggers a WordPress deprecation notice. The adapter already uses the negotiated session version when a request omits the `MCP-Protocol-Version` header ([#459](https://github.com/WordPress/mcp-adapter/issues/459), [#461](https://github.com/WordPress/mcp-adapter/pull/461)).
+- Tool, resource, and prompt error logs now include `server_id`, `request_id`, and `session_id` so developers can match them to `mcp.request` events. The built-in `mcp-adapter/execute-ability` tool uses the calling server's error handler for callback exceptions ([#494](https://github.com/WordPress/mcp-adapter/pull/494)).
+- Documented who maintains the project, how to join the team, and how maintainers merge and close pull requests ([#408](https://github.com/WordPress/mcp-adapter/pull/408)).
+- Updated `actions/setup-node` from 7.1.0 to 7.2.0 in the GitHub Actions workflows ([#497](https://github.com/WordPress/mcp-adapter/pull/497)).
+- Updated the development tools `@wordpress/env` from 12.2.0 to 12.3.0, `@wordpress/scripts` from 37.2.0 to 37.3.0, and `@wordpress/prettier-config` from 5.2.0 to 5.3.0 ([#498](https://github.com/WordPress/mcp-adapter/pull/498)).
+
 ## [0.7.3] - 2026-12-10
 
 ### Changed

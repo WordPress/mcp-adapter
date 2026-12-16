@@ -46,7 +46,7 @@ final class ExecuteAbilityAbility {
 	 *
 	 * @internal
 	 *
-	 * @since n.e.x.t
+	 * @since 0.7.4
 	 *
 	 * @template T
 	 * @param \WP\MCP\Infrastructure\ErrorHandling\Contracts\McpErrorHandlerInterface $error_handler Server error handler.
@@ -278,7 +278,7 @@ final class ExecuteAbilityAbility {
 	 * Uses the calling server's error handler when invoked through an MCP server,
 	 * and falls back to the default error-log handler for direct ability calls.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.7.4
 	 *
 	 * @param string               $ability_name Executed ability name.
 	 * @param array<string, mixed> $error_data   Error data captured by the guard.

@@ -72,7 +72,7 @@ final class McpVersionNegotiator {
 	 * First revision that requires the `MCP-Protocol-Version` header on HTTP requests after initialization.
 	 *
 	 * @since 0.7.0
-	 * @deprecated n.e.x.t No longer used. After initialization, requests without the header use the negotiated version.
+	 * @deprecated 0.7.4 No longer used. After initialization, requests without the header use the negotiated version.
 	 *
 	 * @var string
 	 */
@@ -141,14 +141,14 @@ final class McpVersionNegotiator {
 	 * Whether a negotiated version requires the `MCP-Protocol-Version` header after initialization.
 	 *
 	 * @since 0.7.0
-	 * @deprecated n.e.x.t No longer used. After initialization, requests without the header use the negotiated version.
+	 * @deprecated 0.7.4 No longer used. After initialization, requests without the header use the negotiated version.
 	 *
 	 * @param string $negotiated_version A negotiated protocol version.
 	 *
 	 * @return bool True from 2025-06-18 on, false for older identifiers.
 	 */
 	public static function requires_protocol_version_header( string $negotiated_version ): bool {
-		_deprecated_function( __METHOD__, 'n.e.x.t' );
+		_deprecated_function( __METHOD__, '0.7.4' );
 
 		return strcmp( $negotiated_version, self::PROTOCOL_VERSION_HEADER_SINCE ) >= 0;
 	}
