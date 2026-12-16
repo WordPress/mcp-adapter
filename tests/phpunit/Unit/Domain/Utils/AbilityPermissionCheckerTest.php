@@ -40,7 +40,7 @@ final class AbilityPermissionCheckerTest extends TestCase {
 	 * A preparation error is preserved without invoking the permission callback.
 	 */
 	public function test_preparation_error_stops_permission_callback(): void {
-		$error   = new WP_Error( 'fixture_preparation_failed', 'Fixture preparation failed.' );
+		$error   = new WP_Error( 'fixture_preparation_failed', 'Fixture preparation failed.', array( 'status' => 400 ) );
 		$calls   = 0;
 		$ability = $this->make_ability(
 			$error,
@@ -50,8 +50,30 @@ final class AbilityPermissionCheckerTest extends TestCase {
 			}
 		);
 
-		$this->assertSame( $error, AbilityPermissionChecker::check( $ability, array( 'id' => '123' ) ) );
+		$result = AbilityPermissionChecker::check( $ability, array( 'id' => '123' ) );
+
+		$this->assertSame( $error, $result );
 		$this->assertSame( 0, $calls );
+		$this->assertTrue( AbilityPermissionChecker::is_input_error( $result ) );
+		$this->assertSame( 'fixture_preparation_failed', $result->get_error_code() );
+		$this->assertSame( array( 'fixture_preparation_failed' ), $result->get_error_codes() );
+		$this->assertSame( array( 'status' => 400 ), $result->get_error_data() );
+	}
+
+	/**
+	 * A permission callback error is not marked as an input preparation error.
+	 */
+	public function test_permission_callback_error_is_not_marked_as_input_error(): void {
+		$error   = new WP_Error( 'fixture_permission_denied', 'Access denied.', array( 'status' => 400 ) );
+		$ability = $this->make_ability(
+			array( 'id' => 123 ),
+			static fn(): WP_Error => $error
+		);
+
+		$result = AbilityPermissionChecker::check( $ability, array( 'id' => '123' ) );
+
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertFalse( AbilityPermissionChecker::is_input_error( $result ) );
 	}
 
 	/**

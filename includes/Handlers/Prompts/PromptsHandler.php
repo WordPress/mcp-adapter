@@ -11,6 +11,7 @@ namespace WP\MCP\Handlers\Prompts;
 
 use WP\MCP\Core\McpRequestContext;
 use WP\MCP\Core\McpServer;
+use WP\MCP\Domain\Utils\AbilityPermissionChecker;
 use WP\MCP\Handlers\HandlerHelperTrait;
 use WP\MCP\Infrastructure\ErrorHandling\McpErrorFactory;
 use WP\McpSchema\Record\GetPromptRequest;
@@ -98,11 +99,10 @@ class PromptsHandler {
 		$arguments = $this->callback_arguments( $request_params->getArguments() );
 
 		try {
-			$input_error = false;
-			$permission  = $mcp_prompt->check_permission( $arguments, $input_error );
+			$permission = $mcp_prompt->check_permission( $arguments );
 			if ( true !== $permission ) {
 				// The permission check validates ability input first; report rejected arguments as invalid params.
-				if ( $input_error && is_wp_error( $permission ) ) {
+				if ( is_wp_error( $permission ) && AbilityPermissionChecker::is_input_error( $permission ) ) {
 					return McpErrorFactory::invalid_params( $request_id, $permission->get_error_message() );
 				}
 
