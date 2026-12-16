@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "995db183a7ae58db366c15af6cfaee88",
+    "content-hash": "2b8dce105c7a389ad4f90e10bee28fac",
     "packages": [
         {
             "name": "automattic/jetpack-autoloader",
@@ -68,6 +68,54 @@
                 "source": "https://github.com/Automattic/jetpack-autoloader/tree/v6.0.4"
             },
             "time": "2026-11-16T15:45:09+00:00"
+        },
+        {
+            "name": "wordpress/abilities",
+            "version": "v0.2.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/WordPress/abilities.git",
+                "reference": "a54c3f064030da653e38131b0b76f473b5965159"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/WordPress/abilities/zipball/a54c3f064030da653e38131b0b76f473b5965159",
+                "reference": "a54c3f064030da653e38131b0b76f473b5965159",
+                "shasum": ""
+            },
+            "require": {
+                "php": ">=7.4"
+            },
+            "require-dev": {
+                "phpstan/phpstan": "^2.2",
+                "szepeviktor/phpstan-wordpress": "^2.0",
+                "wp-coding-standards/wpcs": "^3.4",
+                "wp-phpunit/wp-phpunit": "^7.1",
+                "yoast/phpunit-polyfills": "^4.0"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "WordPress\\Abilities\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "GPL-2.0-or-later"
+            ],
+            "authors": [
+                {
+                    "name": "WordPress AI Team",
+                    "homepage": "https://make.wordpress.org/ai/"
+                }
+            ],
+            "description": "Canonical WordPress Abilities, consumable by plugins via the Abilities API.",
+            "homepage": "https://github.com/WordPress/abilities",
+            "support": {
+                "issues": "https://github.com/WordPress/abilities/issues",
+                "source": "https://github.com/WordPress/abilities"
+            },
+            "time": "2026-12-02T19:18:46+00:00"
         },
         {
             "name": "wordpress/php-mcp-schema",

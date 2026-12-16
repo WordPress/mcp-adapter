@@ -35,7 +35,13 @@ if ( ! Autoloader::autoload() ) {
 	return;
 }
 
-// Load the plugin.
-if ( class_exists( Plugin::class ) ) {
+// Register canonical WordPress abilities even when another plugin's
+// bundled copy of McpAdapter won class loading.
+if ( class_exists( Abilities\WordpressAbilitiesRegistrar::class ) ) {
+	Abilities\WordpressAbilitiesRegistrar::schedule();
+}
+
+// Load the plugin unless another plugin already preloaded McpAdapter.
+if ( ! Autoloader::is_preloaded_elsewhere() && class_exists( Plugin::class ) ) {
 	Plugin::instance();
 }
