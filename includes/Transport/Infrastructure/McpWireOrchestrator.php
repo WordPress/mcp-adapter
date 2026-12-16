@@ -474,7 +474,7 @@ final class McpWireOrchestrator {
 	 * `\TypeError`, for one) is an internal failure, not a fault in the
 	 * request, so its message is logged instead of returned.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.7.4
 	 *
 	 * @param \Throwable $throwable Failure raised while building the context or hydrating the request.
 	 * @param string     $method    JSON-RPC method being processed.

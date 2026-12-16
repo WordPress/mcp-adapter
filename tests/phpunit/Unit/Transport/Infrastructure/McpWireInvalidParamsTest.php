@@ -15,7 +15,7 @@ use WP\MCP\Tests\TestCase;
 use WP\MCP\Transport\Infrastructure\McpWireOrchestrator;
 use WP\McpSchema\Exception\ValidationException;
 
-/** @since n.e.x.t */
+/** @since 0.7.4 */
 final class McpWireInvalidParamsTest extends TestCase {
 
 	/**

@@ -38,7 +38,7 @@ trait ThrowableGuardTrait {
 	 * on the WordPress version.
 	 *
 	 * @since 0.7.0
-	 * @since n.e.x.t The WP_Error message is fixed text; the exception text moved to the `exception_message` error data.
+	 * @since 0.7.4 The WP_Error message is fixed text; the exception text moved to the `exception_message` error data.
 	 *
 	 * @template T
 	 * @param string        $error_code Error code for the WP_Error when the callback throws.

@@ -93,7 +93,7 @@ trait HandlerHelperTrait {
 	 * Matches the correlation keys RequestRouter attaches to observability events
 	 * so error logs can be correlated with request metrics.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.7.4
 	 *
 	 * @param \WP\MCP\Core\McpServer         $server          MCP server handling the request.
 	 * @param \WP\MCP\Core\McpRequestContext $request_context Exact request context.
@@ -114,7 +114,7 @@ trait HandlerHelperTrait {
 	/**
 	 * Log through an error handler without letting a failing logger replace the response.
 	 *
-	 * @since n.e.x.t
+	 * @since 0.7.4
 	 *
 	 * @param \WP\MCP\Infrastructure\ErrorHandling\Contracts\McpErrorHandlerInterface $error_handler The error handler for logging.
 	 * @param string                                                                  $message       The log message.
