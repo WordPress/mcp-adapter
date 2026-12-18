@@ -127,6 +127,10 @@ final class McpResource implements McpComponentInterface {
 			return new WP_Error( 'mcp_resource_invalid_uri', 'Resource "uri" must be a valid RFC 3986 URI with a scheme.' );
 		}
 
+		if ( McpValidator::is_uri_template( $uri ) ) {
+			return new WP_Error( 'resource_uri_template_unsupported', 'Resource "uri" is a URI template. Resource templates are not supported yet; use a URI without "{" or "}". See https://github.com/WordPress/mcp-adapter/issues/401.' );
+		}
+
 		// The name is carried as given; the URI stands in only when no name is set.
 		$resource_data = array(
 			'name' => $config['name'] ?? $uri,
