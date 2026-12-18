@@ -237,6 +237,42 @@ final class McpValidatorTest extends TestCase {
 		}
 	}
 
+	public function test_validate_resource_uri_leaves_templates_to_is_uri_template(): void {
+		// The scheme check stays apart, so template support can reuse it.
+		$this->assertTrue( McpValidator::validate_resource_uri( 'wordpress://posts/{id}' ) );
+	}
+
+	// URI Template Tests
+
+	public function test_is_uri_template_detects_braces(): void {
+		$templates = array(
+			'wordpress://posts/{id}',
+			'wordpress://posts/{post_id}/comments/{comment_id}',
+			// RFC 6570 operators are templates too.
+			'wordpress://search{?query}',
+			// A lone brace is refused as well: neither is allowed unencoded in RFC 3986.
+			'wordpress://posts/{',
+			'wordpress://posts/}',
+		);
+
+		foreach ( $templates as $uri ) {
+			$this->assertTrue( McpValidator::is_uri_template( $uri ), "URI '{$uri}' should be a template" );
+		}
+	}
+
+	public function test_is_uri_template_accepts_plain_uris(): void {
+		$uris = array(
+			'wordpress://posts/42',
+			'wordpress:',
+			// Percent-encoded braces are data, not template syntax.
+			'wordpress://posts/%7Bid%7D',
+		);
+
+		foreach ( $uris as $uri ) {
+			$this->assertFalse( McpValidator::is_uri_template( $uri ), "URI '{$uri}' should not be a template" );
+		}
+	}
+
 	// Annotation Validation Tests
 
 	public function test_get_annotation_validation_errors_accepts_timestamp_with_time_zone(): void {

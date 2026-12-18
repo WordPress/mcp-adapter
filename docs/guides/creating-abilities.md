@@ -672,6 +672,8 @@ wp_register_ability('my-plugin/site-config', [
 ]);
 ```
 
+The `uri` must be a fixed URI. URI templates such as `wordpress://posts/{id}` are not supported yet: the resource is not registered, and the error points to [#401](https://github.com/WordPress/mcp-adapter/issues/401).
+
 ## Creating Prompts
 
 Prompts generate structured messages for language models. They use `input_schema` to define parameters, which are automatically converted to MCP prompt arguments format. Prompts should set `type: 'prompt'` in the MCP configuration.

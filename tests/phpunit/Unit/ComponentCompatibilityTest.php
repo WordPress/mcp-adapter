@@ -370,6 +370,31 @@ final class ComponentCompatibilityTest extends TestCase {
 		$this->assertCount( 1, $server->get_resources( $this->schema( Schemas::V2026_07_28 ) ) );
 	}
 
+	/** URI templates are refused on every resource path, so none is listed that cannot be read (#401). */
+	public function test_resource_uri_templates_are_refused(): void {
+		$from_meta = McpResource::fromAbility( $this->validation_ability( array( 'mcp' => array( 'uri' => 'fixture://posts/{id}' ) ) ) );
+		$this->assertWPError( $from_meta );
+		$this->assertSame( 'resource_uri_template_unsupported', $from_meta->get_error_code() );
+
+		$from_array = McpResource::fromArray( array( 'uri' => 'fixture://posts/{id}', 'handler' => '__return_empty_array' ) );
+		$this->assertWPError( $from_array );
+		$this->assertSame( 'resource_uri_template_unsupported', $from_array->get_error_code() );
+
+		// A filter that returns a template is refused too, and the server lists nothing.
+		$uri_filter = static fn(): string => 'fixture://posts/{id}';
+		add_filter( 'mcp_adapter_resource_uri', $uri_filter );
+		try {
+			$server = $this->makeServer( array(), array( 'test/resource' ) );
+		} finally {
+			remove_filter( 'mcp_adapter_resource_uri', $uri_filter );
+		}
+
+		$this->assertCount( 0, $server->get_resources( $this->schema() ) );
+		$messages = array_column( DummyErrorHandler::$logs, 'message' );
+		$this->assertCount( 1, $messages );
+		$this->assertStringContainsString( 'is a URI template', $messages[0] );
+	}
+
 	/** Prompt and resource name filters apply, and invalid filter results fail the translation. */
 	public function test_ability_name_and_uri_filters_validate_their_results(): void {
 		$prompt_ability   = wp_get_ability( 'test/prompt' );
