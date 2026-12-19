@@ -124,7 +124,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"my-plugin-
 
 ## Example 2: Resource - Site Configuration
 
-Resources provide access to data. They require a `uri` in the ability meta:
+Resources provide access to data. They require a `uri` in the ability's `meta.mcp`:
 
 ```php
 <?php
@@ -149,7 +149,6 @@ add_action( 'wp_abilities_api_init', function() {
         },
         'meta' => [
             'public' => true, // Expose to clients, including MCP
-            'uri' => 'wordpress://site/config',  // Required for resources
             'annotations' => [
                 'readOnlyHint' => true,
                 'idempotentHint' => true,
@@ -157,7 +156,8 @@ add_action( 'wp_abilities_api_init', function() {
                 'priority' => 0.8
             ],
             'mcp' => [
-                'type'   => 'resource' // Mark as resource for auto-discovery
+                'type'   => 'resource', // Mark as resource for auto-discovery
+                'uri'    => 'wordpress://site/config' // Required for resources
             ]
         ]
     ]);
@@ -259,7 +259,7 @@ The MCP Adapter automatically creates a default server that exposes all register
 
 ### Component Types
 - **Tools**: Execute actions (like `tools/call`)
-- **Resources**: Provide data access (like `resources/read`) - require `meta.uri`
+- **Resources**: Provide data access (like `resources/read`) - require `meta.mcp.uri`
 - **Prompts**: Generate messages (like `prompts/get`) - return `messages` array
 
 ### Annotations
