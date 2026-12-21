@@ -95,6 +95,13 @@ class McpServer {
 	private $component_loader;
 
 	/**
+	 * Failure of the deferred component loader, rethrown on every later lookup.
+	 *
+	 * @var \Throwable|null
+	 */
+	private ?\Throwable $component_loader_error = null;
+
+	/**
 	 * Transport factory for initializing transports.
 	 *
 	 * @var \WP\MCP\Core\McpTransportFactory
@@ -260,12 +267,27 @@ class McpServer {
 
 	/**
 	 * Load deferred components once, including when a registration hook reads the server.
+	 *
+	 * A failed load is kept and rethrown, so a partially populated registry is never
+	 * reported as complete.
+	 *
+	 * @throws \Throwable When the deferred component loader failed.
 	 */
 	private function get_component_registry(): McpComponentRegistry {
+		if ( null !== $this->component_loader_error ) {
+			throw $this->component_loader_error;
+		}
+
 		if ( null !== $this->component_loader ) {
 			$loader                 = $this->component_loader;
 			$this->component_loader = null;
-			$loader( $this->component_registry );
+
+			try {
+				$loader( $this->component_registry );
+			} catch ( \Throwable $e ) {
+				$this->component_loader_error = $e;
+				throw $e;
+			}
 		}
 
 		return $this->component_registry;
