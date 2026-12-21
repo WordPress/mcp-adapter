@@ -171,7 +171,7 @@ final class McpWireOrchestrator {
 	 * @param \stdClass $message Decoded message used to recover revision selection when needed.
 	 * @param string|null $header_revision Protocol-version header, if supplied.
 	 *
-	 * @return int HTTP status selected for the response error code and revision.
+	 * @return int<100, 599> HTTP status selected for the response error code and revision.
 	 */
 	public function http_response_status( $response, ?McpRequestContext $context, \stdClass $message, ?string $header_revision ): int {
 		$code = $this->response_error_code( $response );
@@ -254,7 +254,7 @@ final class McpWireOrchestrator {
 				? $this->context_2026_07_28( $message, $transport, $transport_metadata )
 				: $this->context_2025_11_25( $generic, $transport, $transport_metadata, $client_params_2025_11_25 );
 		} catch ( \Throwable $throwable ) {
-			$error = McpErrorFactory::invalid_params( $id, $throwable->getMessage() );
+			$error = McpErrorFactory::invalid_params( $id, $this->client_error_detail( $throwable, $method ) );
 
 			return $this->failure( $notification ? $error : $this->hydrate_error( $error, $schema ), $method, $id, $notification );
 		}
@@ -315,7 +315,7 @@ final class McpWireOrchestrator {
 		try {
 			$request = $this->hydrate_inbound( $method, false, $schema, $message );
 		} catch ( \Throwable $throwable ) {
-			$error = McpErrorFactory::invalid_params( $id, $throwable->getMessage() );
+			$error = McpErrorFactory::invalid_params( $id, $this->client_error_detail( $throwable, $method ) );
 			return $this->failure( $this->hydrate_error( $error, $schema ), $method, $id, false, $request_context );
 		}
 
@@ -471,13 +471,52 @@ final class McpWireOrchestrator {
 	 * @return \WP\MCP\Core\McpRequestContext Legacy context retaining the negotiated identifier.
 	 */
 	private function context_2025_11_25( array $generic, string $transport, array $metadata, ?array $client_params_2025_11_25 ): McpRequestContext {
-		$params       = 'initialize' === $generic['method'] ? ( $generic['params'] ?? array() ) : ( $client_params_2025_11_25 ?? array() );
+		$params = 'initialize' === $generic['method'] ? ( $generic['params'] ?? array() ) : ( $client_params_2025_11_25 ?? array() );
+		// Context is built before schema hydration; a non-object params is rejected there with the schema's own message.
+		if ( ! is_array( $params ) ) {
+			$params = array();
+		}
 		$capabilities = $this->to_object( $params['capabilities'] ?? array() );
 		$client_info  = isset( $params['clientInfo'] ) ? $this->to_object( $params['clientInfo'] ) : null;
 		$negotiated   = self::negotiated_protocol_version( $params );
 
 		$schema = $this->transport_context->mcp_server->get_schemas()->forVersion( McpVersionNegotiator::schema_version_for( $negotiated ) );
 		return new McpRequestContext( $schema, $capabilities, $client_info, $transport, $metadata, $negotiated );
+	}
+
+	/**
+	 * Choose the detail text an Invalid params error may show the client.
+	 *
+	 * Only `\InvalidArgumentException` messages are forwarded: the schema
+	 * library's exceptions extend it so rejected input maps to Invalid params,
+	 * and their messages hold JSON pointers and fixed text. The Adapter's own
+	 * context checks throw it with fixed text. Any other throwable (a
+	 * `\TypeError`, for one) is an internal failure, not a fault in the
+	 * request, so its message is logged instead of returned.
+	 *
+	 * @since 0.7.4
+	 *
+	 * @param \Throwable $throwable Failure raised while building the context or hydrating the request.
+	 * @param string     $method    JSON-RPC method being processed.
+	 *
+	 * @return string Detail safe to return to the client, or '' for none.
+	 */
+	private function client_error_detail( \Throwable $throwable, string $method ): string {
+		if ( $throwable instanceof \InvalidArgumentException ) {
+			return $throwable->getMessage();
+		}
+
+		try {
+			$this->transport_context->error_handler->log(
+				sprintf( 'Unexpected %s while processing %s: %s', get_class( $throwable ), $method, $throwable->getMessage() ),
+				array( 'McpWireOrchestrator::process' )
+			);
+		} catch ( \Throwable $logging_error ) {
+			// The client error stays the same when an integration's logger throws.
+			return '';
+		}
+
+		return '';
 	}
 
 	/**

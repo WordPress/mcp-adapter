@@ -2,6 +2,37 @@
 
 All notable changes to this project will be documented in this file, per [the Keep a Changelog standard](http://keepachangelog.com/), and will adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.4] - 2026-12-16
+
+### Fixed
+- When an ability callback, direct handler, prompt builder, or permission callback throws, clients now receive `The callback threw an exception.` The server's error handler receives the original message in `exception_message`. Callbacks can still return a `WP_Error` with a message for the client ([#494](https://github.com/WordPress/mcp-adapter/pull/494)).
+- An `initialize` request with a non-object `params` value now returns a validation error (`-32602`) identifying the expected and received types. Unexpected failures while building the request context or validating the request go to the server's error handler, and the client receives `Invalid params` ([#492](https://github.com/WordPress/mcp-adapter/pull/492)).
+- If the configured error handler throws while logging a tool, resource, or prompt failure, the client still receives the original error response ([#494](https://github.com/WordPress/mcp-adapter/pull/494)).
+
+### Developer
+- **Deprecated** `McpVersionNegotiator::requires_protocol_version_header()` and `McpVersionNegotiator::PROTOCOL_VERSION_HEADER_SINCE`. Calling the method now triggers a WordPress deprecation notice. The adapter already uses the negotiated session version when a request omits the `MCP-Protocol-Version` header ([#459](https://github.com/WordPress/mcp-adapter/issues/459), [#461](https://github.com/WordPress/mcp-adapter/pull/461)).
+- Tool, resource, and prompt error logs now include `server_id`, `request_id`, and `session_id` so developers can match them to `mcp.request` events. The built-in `mcp-adapter/execute-ability` tool uses the calling server's error handler for callback exceptions ([#494](https://github.com/WordPress/mcp-adapter/pull/494)).
+- Documented who maintains the project, how to join the team, and how maintainers merge and close pull requests ([#408](https://github.com/WordPress/mcp-adapter/pull/408)).
+- Updated `actions/setup-node` from 7.1.0 to 7.2.0 in the GitHub Actions workflows ([#497](https://github.com/WordPress/mcp-adapter/pull/497)).
+- Updated the development tools `@wordpress/env` from 12.2.0 to 12.3.0, `@wordpress/scripts` from 37.2.0 to 37.3.0, and `@wordpress/prettier-config` from 5.2.0 to 5.3.0 ([#498](https://github.com/WordPress/mcp-adapter/pull/498)).
+
+## [0.7.3] - 2026-12-10
+
+### Changed
+- Core's `meta.annotations.open_world` ability annotation now maps to MCP `openWorldHint`, taking precedence over `meta.annotations.openWorldHint` while `null` falls back to `openWorldHint` ([#464](https://github.com/WordPress/mcp-adapter/issues/464), [#480](https://github.com/WordPress/mcp-adapter/pull/480)).
+- Jetpack Autoloader, which ships in the plugin ZIP, is updated from 6.0.3 to 6.0.4 ([#466](https://github.com/WordPress/mcp-adapter/pull/466)).
+- Tested compatibility up to WordPress 7.2 ([#484](https://github.com/WordPress/mcp-adapter/pull/484)).
+- Documented when `McpAdapter::get_servers()` is populated and how external plugins should inspect registered servers ([#180](https://github.com/WordPress/mcp-adapter/issues/180), [#420](https://github.com/WordPress/mcp-adapter/pull/420)).
+
+### Fixed
+- The STDIO bridge (`wp mcp-adapter serve`) now flushes the in-memory runtime object cache before each message when the cache drop-in supports `flush_runtime`, so long-lived sessions do not serve stale data changed by other processes ([#409](https://github.com/WordPress/mcp-adapter/issues/409), [#413](https://github.com/WordPress/mcp-adapter/pull/413)).
+- `resources/read` now reindexes converted resource content arrays with `array_values()`, preventing callbacks that return sparse or associative keys from serializing `contents` as a JSON object instead of a JSON array ([#113](https://github.com/WordPress/mcp-adapter/issues/113), [#425](https://github.com/WordPress/mcp-adapter/pull/425)).
+
+### Developer
+- Updated integration test assertions for WordPress 7.2/trunk ability output validation error messages ([#485](https://github.com/WordPress/mcp-adapter/pull/485)).
+- Expanded CI testing to include WordPress 7.1 and WordPress 7.2, and moved lint, plugin check, and release build workflows to PHP 8.6 ([#484](https://github.com/WordPress/mcp-adapter/pull/484)).
+- Updated Composer and npm development dependencies (including WordPress 7.2 stubs, PHPStan 2.4.0, PHPUnit 9.6.39, `@wordpress/scripts` 37.2.0, `@wordpress/prettier-config` 5.0.0), GitHub Actions (`actions/dependency-review-action`, `softprops/action-gh-release`), and others ([#465](https://github.com/WordPress/mcp-adapter/pull/465), [#468](https://github.com/WordPress/mcp-adapter/pull/468), [#469](https://github.com/WordPress/mcp-adapter/pull/469), [#472](https://github.com/WordPress/mcp-adapter/pull/472), [#474](https://github.com/WordPress/mcp-adapter/pull/474), [#475](https://github.com/WordPress/mcp-adapter/pull/475), [#476](https://github.com/WordPress/mcp-adapter/pull/476), [#477](https://github.com/WordPress/mcp-adapter/pull/477), [#478](https://github.com/WordPress/mcp-adapter/pull/478), [#479](https://github.com/WordPress/mcp-adapter/pull/479), [#483](https://github.com/WordPress/mcp-adapter/pull/483), [#490](https://github.com/WordPress/mcp-adapter/pull/490), [#491](https://github.com/WordPress/mcp-adapter/pull/491)).
+
 ## [0.7.2] - 2026-11-19
 
 ### Changed

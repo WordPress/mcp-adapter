@@ -477,7 +477,8 @@ final class MrtrToolsTest extends TestCase {
 		$bad_output = true; // phpcs:ignore SlevomatCodingStandard.Variables.UnusedVariable.UnusedVariable -- Read by the execution callback through its reference capture.
 		$result     = $this->call( $server, $retry, 5 )['result'];
 		$this->assertTrue( $result['isError'] );
-		$this->assertStringContainsString( 'invalid output', $result['content'][0]['text'] );
+		$this->assertStringContainsString( 'test/mrtr-strict', $result['content'][0]['text'] );
+		$this->assertStringContainsString( 'value is a required property of output', $result['content'][0]['text'] );
 	}
 
 	/** Workflow permission is checked again before exposing or consuming answers. */

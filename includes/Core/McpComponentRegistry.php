@@ -502,7 +502,13 @@ class McpComponentRegistry {
 
 		$mcp_prompt = McpPrompt::fromBuilder( $builder );
 		if ( $mcp_prompt instanceof WP_Error ) {
-			$this->error_handler->log( $mcp_prompt->get_error_message(), array( "McpPrompt::fromBuilder::{$prompt_name}" ) );
+			$this->error_handler->log(
+				$mcp_prompt->get_error_message(),
+				array(
+					"McpPrompt::fromBuilder::{$prompt_name}",
+					'error_data' => $mcp_prompt->get_error_data(),
+				)
+			);
 
 			$this->track_registration(
 				'prompt',

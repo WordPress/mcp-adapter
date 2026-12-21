@@ -231,15 +231,13 @@ final class McpAnnotationMapperTest extends TestCase {
 	public function test_map_with_null_ability_property_uses_mcp_field_name_for_tools(): void {
 		$annotations = array(
 			// Fields with null ability_property should map 1:1.
-			// For tools, only openWorldHint and title have null ability_property.
-			'openWorldHint' => true,
-			'title'         => 'Test',
+			// For tools, only title has null ability_property.
+			'title' => 'Test',
 		);
 
 		$result = McpAnnotationMapper::map( $annotations, 'tool' );
 
 		// These should map 1:1 (ability_property is null)
-		$this->assertArrayHasKey( 'openWorldHint', $result );
 		$this->assertArrayHasKey( 'title', $result );
 	}
 
@@ -280,5 +278,83 @@ final class McpAnnotationMapperTest extends TestCase {
 		// Tool-specific annotations SHOULD be mapped
 		$this->assertArrayHasKey( 'readOnlyHint', $result );
 		$this->assertArrayHasKey( 'title', $result );
+	}
+
+	public function test_map_open_world_true_to_open_world_hint(): void {
+		$result = McpAnnotationMapper::map(
+			array( 'open_world' => true ),
+			'tool'
+		);
+
+		$this->assertSame( array( 'openWorldHint' => true ), $result );
+	}
+
+	public function test_map_open_world_false_to_open_world_hint(): void {
+		$result = McpAnnotationMapper::map(
+			array( 'open_world' => false ),
+			'tool'
+		);
+
+		$this->assertArrayHasKey( 'openWorldHint', $result );
+		$this->assertFalse( $result['openWorldHint'] );
+	}
+
+	public function test_map_open_world_takes_precedence_over_open_world_hint(): void {
+		$result_false_wins = McpAnnotationMapper::map(
+			array(
+				'open_world'    => false,
+				'openWorldHint' => true,
+			),
+			'tool'
+		);
+
+		$this->assertSame( array( 'openWorldHint' => false ), $result_false_wins );
+
+		$result_true_wins = McpAnnotationMapper::map(
+			array(
+				'open_world'    => true,
+				'openWorldHint' => false,
+			),
+			'tool'
+		);
+
+		$this->assertSame( array( 'openWorldHint' => true ), $result_true_wins );
+	}
+
+	public function test_map_open_world_falls_back_to_open_world_hint_when_absent_or_null(): void {
+		$result_absent_true = McpAnnotationMapper::map(
+			array( 'openWorldHint' => true ),
+			'tool'
+		);
+		$this->assertSame( array( 'openWorldHint' => true ), $result_absent_true );
+
+		$result_absent_false = McpAnnotationMapper::map(
+			array( 'openWorldHint' => false ),
+			'tool'
+		);
+		$this->assertSame( array( 'openWorldHint' => false ), $result_absent_false );
+
+		$result_null_fallback = McpAnnotationMapper::map(
+			array(
+				'open_world'    => null,
+				'openWorldHint' => false,
+			),
+			'tool'
+		);
+		$this->assertSame( array( 'openWorldHint' => false ), $result_null_fallback );
+	}
+
+	public function test_map_omits_open_world_hint_when_both_absent_or_null(): void {
+		$result_absent = McpAnnotationMapper::map( array(), 'tool' );
+		$this->assertArrayNotHasKey( 'openWorldHint', $result_absent );
+
+		$result_both_null = McpAnnotationMapper::map(
+			array(
+				'open_world'    => null,
+				'openWorldHint' => null,
+			),
+			'tool'
+		);
+		$this->assertArrayNotHasKey( 'openWorldHint', $result_both_null );
 	}
 }

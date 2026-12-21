@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace WP\MCP\Handlers\Tools;
 
+use WP\MCP\Abilities\ExecuteAbilityAbility;
 use WP\MCP\Core\McpRequestContext;
 use WP\MCP\Core\McpServer;
 use WP\MCP\Domain\Tools\McpInputRequired;
@@ -143,6 +144,7 @@ class ToolsHandler {
 	private function handle_call( CallToolRequest $request, McpRequestContext $request_context, bool $may_create_task ): array {
 		$request_params = $request->getParams();
 		$request_id     = $request->getId();
+		$log_context    = $this->request_log_context( $this->mcp, $request_context, $request_id );
 
 		try {
 			$tool_name = $request_params->getName();
@@ -150,11 +152,12 @@ class ToolsHandler {
 
 			$mcp_tool = $this->mcp->get_mcp_tool( $tool_name );
 			if ( ! $mcp_tool || ! $mcp_tool->is_available_for( $request_context->schema() ) ) {
-				$this->mcp->get_error_handler()->log(
+				$this->log_without_throwing(
+					$this->mcp->get_error_handler(),
 					'Tool not found',
 					array(
 						'tool_name' => $tool_name,
-					),
+					) + $log_context,
 					'warning'
 				);
 
@@ -190,7 +193,8 @@ class ToolsHandler {
 				if ( is_wp_error( $permission ) ) {
 					$error_message = $permission->get_error_message();
 
-					$this->mcp->get_error_handler()->log(
+					$this->log_without_throwing(
+						$this->mcp->get_error_handler(),
 						'Tool permission check failed',
 						array(
 							'tool_name'      => $tool_name,
@@ -198,7 +202,7 @@ class ToolsHandler {
 							'error_message'  => $permission->get_error_message(),
 							'error_data'     => $permission->get_error_data(),
 							'failure_reason' => FailureReason::PERMISSION_CHECK_FAILED,
-						)
+						) + $log_context
 					);
 				}
 
@@ -225,7 +229,11 @@ class ToolsHandler {
 				return $this->create_error_result( $args->get_error_message() );
 			}
 
-			$result = $mcp_tool->execute( $args, $call_context );
+			$result = ExecuteAbilityAbility::with_error_handler(
+				$this->mcp->get_error_handler(),
+				static fn() => $mcp_tool->execute( $args, $call_context ),
+				$log_context
+			);
 
 			/**
 			 * Filters the tool execution result before response assembly.
@@ -271,14 +279,15 @@ class ToolsHandler {
 			}
 
 			if ( is_wp_error( $result ) ) {
-				$this->mcp->get_error_handler()->log(
+				$this->log_without_throwing(
+					$this->mcp->get_error_handler(),
 					'Tool execution returned WP_Error',
 					array(
 						'tool_name'     => $tool_name,
 						'error_code'    => $result->get_error_code(),
 						'error_message' => $result->get_error_message(),
 						'error_data'    => $result->get_error_data(),
-					)
+					) + $log_context
 				);
 
 				return $this->create_error_result( $result->get_error_message() );
@@ -419,12 +428,13 @@ class ToolsHandler {
 				'structuredContent' => json_decode( $json_text, false, 512, JSON_THROW_ON_ERROR ),
 			);
 		} catch ( \Throwable $exception ) {
-			$this->mcp->get_error_handler()->log(
+			$this->log_without_throwing(
+				$this->mcp->get_error_handler(),
 				'Error calling tool',
 				array(
 					'tool'      => $request_params->getName(),
 					'exception' => $exception->getMessage(),
-				)
+				) + $log_context
 			);
 
 			return McpErrorFactory::internal_error( $request_id, 'Failed to execute tool' );

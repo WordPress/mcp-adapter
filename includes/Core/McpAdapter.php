@@ -29,7 +29,7 @@ defined( 'ABSPATH' ) || exit;
  */
 final class McpAdapter {
 
-	public const VERSION = '0.7.2';
+	public const VERSION = '0.7.4';
 
 	/**
 	 * Directory of this copy of the class.

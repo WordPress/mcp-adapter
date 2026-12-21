@@ -2,9 +2,9 @@
 Contributors:      wordpressdotorg, ovidiu-galatan, justlevine
 Tags:              mcp, ai, abilities-api, model-context-protocol
 Requires at least: 6.9
-Tested up to:      7.1
+Tested up to:      7.2
 Requires PHP:      7.4
-Stable tag:        0.7.2
+Stable tag:        0.7.4
 License:           GPL-2.0-or-later
 License URI:       https://spdx.org/licenses/GPL-2.0-or-later.html
 
@@ -64,6 +64,30 @@ On the [GitHub repository](https://github.com/WordPress/mcp-adapter/issues). Sec
 Plugin developers should depend on MCP Adapter by adding `Requires Plugins: mcp-adapter` to their plugin header. See the [README](https://github.com/WordPress/mcp-adapter#installation) for WP-CLI and wp-env options.
 
 == Changelog ==
+
+= 0.7.4 - 2026-12-16 =
+
+**Fixed**
+
+- When a callback throws an exception, MCP clients receive a standard error message. The server logs the details for troubleshooting.
+- If a client sends an invalid `params` value when connecting, the `initialize` error now explains which type the client should send.
+
+See [CHANGELOG.md](https://github.com/WordPress/mcp-adapter/blob/trunk/CHANGELOG.md) for the full list of changes.
+
+= 0.7.3 - 2026-12-10 =
+
+**Fixed**
+
+- The WP-CLI STDIO server (`wp mcp-adapter serve`) now flushes the runtime object cache before each message when supported, preventing stale data in long-running sessions.
+- Resource read responses now always serialize `contents` as a JSON array even when a resource callback returns sparse or associative array keys.
+
+**Changed**
+
+- WordPress core's `open_world` ability annotation now maps to MCP's `openWorldHint`, taking precedence over `openWorldHint` while falling back when `open_world` is `null`.
+- Tested compatibility up to WordPress 7.2.
+- The bundled Jetpack Autoloader is updated to 6.0.4.
+
+See [CHANGELOG.md](https://github.com/WordPress/mcp-adapter/blob/trunk/CHANGELOG.md) for the full list of changes.
 
 = 0.7.2 - 2026-11-19 =
 
@@ -168,6 +192,9 @@ No API, hook, or protocol behavior changed. Upgrading from 0.6.0 requires no mig
 For older releases, see [CHANGELOG.md](https://github.com/WordPress/mcp-adapter/blob/trunk/CHANGELOG.md).
 
 == Upgrade Notice ==
+
+= 0.7.4 =
+MCP clients now receive a standard message when a callback throws. Developers can find the exception details in the server logs. No configuration changes are required.
 
 = 0.7.2 =
 Fixes HTTP 400 errors for clients that omit the MCP-Protocol-Version header. Ability input is now validated before permission checks; see the [compatibility notes](https://github.com/WordPress/mcp-adapter/blob/trunk/docs/migration/ability-input-preparation.md).
