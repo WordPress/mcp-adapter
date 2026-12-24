@@ -52,13 +52,15 @@ wp_register_ability(
 | `optional` | Runs as a task | Runs inline |
 | `required` | Runs as a task | Error `-32021` (Missing Required Client Capability) |
 
+By default this applies to logged-in callers only. For a logged-out caller an `optional` ability runs inline and a `required` one returns a tool error, see [Who can read a task](#who-can-read-a-task).
+
 Use `required` only when the ability cannot finish inside one request. Any other value is rejected and the ability is not registered as a tool.
 
 The setting applies whether the ability is its own tool on a custom server or is called through `mcp-adapter-execute-ability` on the default server.
 
 ## What happens to a call
 
-1. The Adapter checks the caller's permission. A denied call gets the usual tool error and no task is created.
+1. The Adapter checks the caller's permission. A denied call gets the usual tool error and no task is created. A logged-out caller gets a task only if the site allows it.
 2. It stores the task with the tool name, arguments, server and current user, and schedules a single WP-Cron event.
 3. It answers with `resultType: "task"` and a `taskId`.
 4. The cron event restores the user who made the call and runs the tool call again from the start: permission check, `mcp_adapter_pre_tool_call`, execution and `mcp_adapter_tool_call_result` all run in the cron request.
@@ -84,7 +86,21 @@ The setting applies whether the ability is its own tool on a custom server or is
 
 A task belongs to the user who created it, on the server and site where it was created. Any other caller gets `-32602` "Task not found", the same answer as for an ID that does not exist. Task IDs are 160 random bits.
 
-A server whose transport lets logged-out callers in has no identity to tie their tasks to. There the task ID is the only key: any logged-out caller that holds it can read or cancel the task. The Tasks specification allows an unguessable ID to be used that way. If that is not acceptable for a tool, leave `meta.mcp.task` unset on its ability or require a logged-in user on the server.
+A server whose transport lets logged-out callers in has no identity to tie their tasks to, so by default they cannot create tasks. A site can allow it with the `mcp_adapter_allow_logged_out_tasks` filter. The task ID is then the only key: any logged-out caller that holds it can read or cancel the task. The Tasks specification allows an unguessable ID to be used that way, but allow it only for tools whose results are not sensitive.
+
+```php
+// Let logged-out callers run one public tool as a task.
+add_filter(
+    'mcp_adapter_allow_logged_out_tasks',
+    static function ( bool $allowed, $tool ): bool {
+        return 'my-plugin-public-report' === $tool->get_name() ? true : $allowed;
+    },
+    10,
+    2
+);
+```
+
+On the default server the tool is `mcp-adapter-execute-ability`, whichever ability it targets, so allowing that tool allows every ability that opted in to tasks.
 
 Each `tasks/*` request must declare the extension in its client capabilities, or it gets `-32021`. Over HTTP the `Mcp-Name` header must carry the task ID.
 
@@ -92,6 +108,7 @@ Each `tasks/*` request must declare the extension in its client capabilities, or
 
 | Filter | Purpose |
 | --- | --- |
+| `mcp_adapter_allow_logged_out_tasks` | Whether logged-out callers can create tasks. Default `false`, and only `true` allows it. Receives the tool and server. |
 | `mcp_adapter_task_ttl` | Seconds a task is kept, counted from creation. Default `HOUR_IN_SECONDS`, minimum one minute. Receives the tool and server. |
 | `mcp_adapter_task_poll_interval` | Milliseconds a client is asked to wait between polls. Default `2000`. Receives the stored task. |
 | `mcp_adapter_task_store` | The `McpTaskStoreInterface` that holds tasks. The default stores each task as a non-autoloaded option. |

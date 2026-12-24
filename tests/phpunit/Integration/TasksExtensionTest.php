@@ -324,6 +324,57 @@ final class TasksExtensionTest extends TestCase {
 		$this->assertSame( -32602, $this->task_request( 'tasks/update', $task_id, array( 'requestState' => 'state' ) )['error']['code'] );
 	}
 
+	/** By default, a logged-out caller gets an inline run or a tool error, and no task is stored. */
+	public function test_logged_out_caller_gets_no_task_by_default(): void {
+		wp_set_current_user( 0 );
+
+		$inline = $this->call_tool( 'optional', array( 'value' => 4 ) )['result'];
+		$this->assertSame( 'complete', $inline['resultType'] );
+		$this->assertSame( array( 'doubled' => 8 ), $inline['structuredContent'] );
+		$this->assertSame( 1, self::$executions );
+
+		foreach ( array( null, array() ) as $capabilities ) {
+			$refused = $this->call_tool( 'required', array( 'value' => 4 ), $capabilities )['result'];
+			$this->assertTrue( $refused['isError'] );
+			$this->assertStringContainsString( 'logged-in user', $refused['content'][0]['text'] );
+		}
+		$this->assertSame( 1, self::$executions );
+	}
+
+	/** A site can let logged-out callers create tasks, for each tool and server. */
+	public function test_filter_lets_logged_out_callers_create_tasks(): void {
+		wp_set_current_user( 0 );
+		$allow = function ( bool $allowed, McpTool $tool, McpServer $server ): bool {
+			$this->assertFalse( $allowed );
+			$this->assertSame( $this->server, $server );
+
+			return 'test-task-required' === $tool->get_name();
+		};
+		add_filter( 'mcp_adapter_allow_logged_out_tasks', $allow, 10, 3 );
+		$created = $this->call_tool( 'required', array( 'value' => 4 ) )['result'];
+		$inline  = $this->call_tool( 'optional', array( 'value' => 4 ) )['result'];
+		remove_filter( 'mcp_adapter_allow_logged_out_tasks', $allow );
+
+		$this->assertSame( 'task', $created['resultType'] );
+		$this->assertSame( 'complete', $inline['resultType'] );
+
+		// The filter covers creation only, so an existing task still runs and can be read.
+		do_action( McpTaskManager::RUN_HOOK, $created['taskId'] );
+		$this->assertSame( 0, self::$executed_as );
+		$done = $this->task_request( 'tasks/get', $created['taskId'] )['result'];
+		$this->assertSame( 'completed', $done['status'] );
+		$this->assertSame( array( 'doubled' => 8 ), $done['result']['structuredContent'] );
+	}
+
+	/** The filter cannot turn tasks off for a logged-in caller. */
+	public function test_logged_out_filter_does_not_affect_logged_in_callers(): void {
+		add_filter( 'mcp_adapter_allow_logged_out_tasks', '__return_false' );
+		$result = $this->call_tool( 'optional', array( 'value' => 4 ) )['result'];
+		remove_filter( 'mcp_adapter_allow_logged_out_tasks', '__return_false' );
+
+		$this->assertSame( 'task', $result['resultType'] );
+	}
+
 	/** Tasks are visible only to the user and server that created them. */
 	public function test_tasks_are_bound_to_their_creator(): void {
 		$task_id = $this->call_tool( 'optional', array( 'value' => 1 ) )['result']['taskId'];

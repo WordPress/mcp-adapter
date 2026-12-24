@@ -124,6 +124,34 @@ final class McpTaskManager {
 	}
 
 	/**
+	 * Whether the current caller may create a task for a tool.
+	 *
+	 * @since 0.8.0
+	 *
+	 * @param \WP\MCP\Core\McpServer       $server Server the tool was called on.
+	 * @param \WP\MCP\Domain\Tools\McpTool $tool   Tool being called.
+	 */
+	public static function current_user_can_create( McpServer $server, McpTool $tool ): bool {
+		if ( is_user_logged_in() ) {
+			return true;
+		}
+
+		/**
+		 * Filters whether logged-out callers can create tasks.
+		 *
+		 * Logged-out callers share user ID 0, so any of them that holds a
+		 * task ID can read or cancel that task.
+		 *
+		 * @since 0.8.0
+		 *
+		 * @param bool                         $allowed Whether to allow it. Default false.
+		 * @param \WP\MCP\Domain\Tools\McpTool $tool    The tool being called.
+		 * @param \WP\MCP\Core\McpServer       $server  The MCP server instance.
+		 */
+		return true === apply_filters( 'mcp_adapter_allow_logged_out_tasks', false, $tool, $server );
+	}
+
+	/**
 	 * Store a task for a tool call and schedule its background run.
 	 *
 	 * @since 0.8.0

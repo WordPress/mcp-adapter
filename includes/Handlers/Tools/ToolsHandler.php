@@ -452,9 +452,15 @@ class ToolsHandler {
 	 * @param \WP\MCP\Core\McpRequestContext $request_context Exact request context.
 	 * @param string|int|float              $request_id      Request ID.
 	 *
-	 * @return array<string, mixed>|null A task result or protocol error, or null to run the call inline.
+	 * @return array<string, mixed>|null A task result, tool error or protocol error, or null to run the call inline.
 	 */
 	private function maybe_create_task( McpTool $mcp_tool, string $task_support, \stdClass $arguments, McpRequestContext $request_context, $request_id ): ?array {
+		if ( ! McpTaskManager::current_user_can_create( $this->mcp, $mcp_tool ) ) {
+			return McpTaskManager::SUPPORT_REQUIRED === $task_support
+				? $this->create_error_result( __( 'This tool runs as a background task, which requires a logged-in user.', 'mcp-adapter' ) )
+				: null;
+		}
+
 		if ( ! McpTaskManager::client_supports_tasks( $request_context ) ) {
 			return McpTaskManager::SUPPORT_REQUIRED === $task_support
 				? McpTaskManager::missing_capability_error( $request_id )
