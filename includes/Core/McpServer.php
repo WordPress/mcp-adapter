@@ -90,6 +90,18 @@ class McpServer {
 	private McpComponentRegistry $component_registry;
 
 	/**
+	 * @var (callable(\WP\MCP\Core\McpComponentRegistry): void)|null
+	 */
+	private $component_loader;
+
+	/**
+	 * Failure of the deferred component loader, rethrown on every later lookup.
+	 *
+	 * @var \Throwable|null
+	 */
+	private ?\Throwable $component_loader_error = null;
+
+	/**
 	 * Transport factory for initializing transports.
 	 *
 	 * @var \WP\MCP\Core\McpTransportFactory
@@ -135,6 +147,7 @@ class McpServer {
 	 * @param list<string|\WP\MCP\Domain\Resources\McpResource> $resources Optional ability names or MCP resources to register during construction.
 	 * @param list<string|\WP\MCP\Domain\Prompts\McpPrompt|\WP\MCP\Domain\Prompts\Contracts\McpPromptBuilderInterface> $prompts Optional ability names, MCP prompts, or prompt builders to register during construction.
 	 * @param callable|null $transport_permission_callback Optional custom permission callback for transport-level authentication. If null, defaults to is_user_logged_in().
+	 * @param (callable(\WP\MCP\Core\McpComponentRegistry): void)|null $component_loader Optional one-time registration on first component access.
 	 *
 	 * @throws \Exception Thrown if the MCP transport class does not extend AbstractMcpTransport.
 	 */
@@ -151,7 +164,8 @@ class McpServer {
 		array $tools = array(),
 		array $resources = array(),
 		array $prompts = array(),
-		?callable $transport_permission_callback = null
+		?callable $transport_permission_callback = null,
+		?callable $component_loader = null
 	) {
 		// Store server configuration
 		$this->server_id                     = $server_id;
@@ -162,7 +176,8 @@ class McpServer {
 		$this->server_version                = $server_version;
 		$this->transport_permission_callback = $transport_permission_callback;
 
-		$this->schemas = Schemas::create();
+		$this->component_loader = $component_loader;
+		$this->schemas          = Schemas::create();
 
 		// Setup handlers and components
 		$this->setup_handlers( $error_handler, $observability_handler );
@@ -248,6 +263,34 @@ class McpServer {
 		}
 
 		$this->component_registry->register_prompts( $prompts );
+	}
+
+	/**
+	 * Load deferred components once, including when a registration hook reads the server.
+	 *
+	 * A failed load is kept and rethrown, so a partially populated registry is never
+	 * reported as complete.
+	 *
+	 * @throws \Throwable When the deferred component loader failed.
+	 */
+	private function get_component_registry(): McpComponentRegistry {
+		if ( null !== $this->component_loader_error ) {
+			throw $this->component_loader_error;
+		}
+
+		if ( null !== $this->component_loader ) {
+			$loader                 = $this->component_loader;
+			$this->component_loader = null;
+
+			try {
+				$loader( $this->component_registry );
+			} catch ( \Throwable $e ) {
+				$this->component_loader_error = $e;
+				throw $e;
+			}
+		}
+
+		return $this->component_registry;
 	}
 
 	/**
@@ -340,7 +383,7 @@ class McpServer {
 	 * @return array<string, \WP\McpSchema\Record\Tool>
 	 */
 	public function get_tools( Schema $schema ): array {
-		return $this->component_registry->get_tools( $schema );
+		return $this->get_component_registry()->get_tools( $schema );
 	}
 
 	/**
@@ -350,7 +393,7 @@ class McpServer {
 	 * @return array<string, \WP\McpSchema\Record\Resource>
 	 */
 	public function get_resources( Schema $schema ): array {
-		return $this->component_registry->get_resources( $schema );
+		return $this->get_component_registry()->get_resources( $schema );
 	}
 
 	/**
@@ -360,7 +403,7 @@ class McpServer {
 	 * @return array<string, \WP\McpSchema\Record\Prompt>
 	 */
 	public function get_prompts( Schema $schema ): array {
-		return $this->component_registry->get_prompts( $schema );
+		return $this->get_component_registry()->get_prompts( $schema );
 	}
 
 	/**
@@ -369,7 +412,7 @@ class McpServer {
 	 * @since 0.7.0
 	 */
 	public function count_tools(): int {
-		return $this->component_registry->count_tools();
+		return $this->get_component_registry()->count_tools();
 	}
 
 	/**
@@ -378,7 +421,7 @@ class McpServer {
 	 * @since 0.7.0
 	 */
 	public function count_resources(): int {
-		return $this->component_registry->count_resources();
+		return $this->get_component_registry()->count_resources();
 	}
 
 	/**
@@ -387,7 +430,7 @@ class McpServer {
 	 * @since 0.7.0
 	 */
 	public function count_prompts(): int {
-		return $this->component_registry->count_prompts();
+		return $this->get_component_registry()->count_prompts();
 	}
 
 	/**
@@ -401,7 +444,7 @@ class McpServer {
 	 *
 	 */
 	public function get_mcp_tool( string $tool_name ): ?McpTool {
-		return $this->component_registry->get_mcp_tool( $tool_name );
+		return $this->get_component_registry()->get_mcp_tool( $tool_name );
 	}
 
 	/**
@@ -415,7 +458,7 @@ class McpServer {
 	 *
 	 */
 	public function get_mcp_resource( string $resource_uri ): ?McpResource {
-		return $this->component_registry->get_mcp_resource( $resource_uri );
+		return $this->get_component_registry()->get_mcp_resource( $resource_uri );
 	}
 
 	/**
@@ -427,7 +470,7 @@ class McpServer {
 	 * @return \WP\McpSchema\Record\Prompt|null
 	 */
 	public function get_prompt( string $prompt_name, Schema $schema ): ?Prompt {
-		$mcp_prompt = $this->component_registry->get_mcp_prompt( $prompt_name );
+		$mcp_prompt = $this->get_component_registry()->get_mcp_prompt( $prompt_name );
 
 		if ( ! $mcp_prompt || ! $mcp_prompt->is_available_for( $schema ) ) {
 			return null;
@@ -447,7 +490,7 @@ class McpServer {
 	 *
 	 */
 	public function get_mcp_prompt( string $prompt_name ): ?McpPrompt {
-		return $this->component_registry->get_mcp_prompt( $prompt_name );
+		return $this->get_component_registry()->get_mcp_prompt( $prompt_name );
 	}
 
 	/**
@@ -458,7 +501,7 @@ class McpServer {
 	 * @return \WP\MCP\Domain\Prompts\Contracts\McpPromptBuilderInterface|null
 	 */
 	public function get_prompt_builder( string $prompt_name ): ?McpPromptBuilderInterface {
-		return $this->component_registry->get_prompt_builder( $prompt_name );
+		return $this->get_component_registry()->get_prompt_builder( $prompt_name );
 	}
 
 	/**
