@@ -21,7 +21,8 @@ use DateTimeZone;
  * class keeps only the checks that package cannot make and that the adapter
  * depends on: the tool/prompt name rule that feeds `McpNameSanitizer` and the
  * registry lookups, the resource URI scheme that `fold_uri_scheme` relies on,
- * and the `lastModified` form the official client requires.
+ * the URI template check that keeps templates out of the resource list, and
+ * the `lastModified` form the official client requires.
  */
 class McpValidator {
 
@@ -140,6 +141,28 @@ class McpValidator {
 	 */
 	public static function validate_resource_uri( string $uri ): bool {
 		return (bool) preg_match( '/^' . self::URI_SCHEME_PATTERN . ':/', $uri );
+	}
+
+	/**
+	 * Check whether a resource URI is a URI template such as `wordpress://posts/{id}`.
+	 *
+	 * A template names a family of resources, and the client fills in the
+	 * variables before it reads one. The adapter does not support resource
+	 * templates yet, so registration refuses a template rather than list a
+	 * resource that cannot be read. Kept apart from validate_resource_uri(), which
+	 * stays a scheme check, so template support can switch the refusal to
+	 * template registration. Any brace counts: `{` and `}` are not allowed
+	 * unencoded in an RFC 3986 URI either.
+	 *
+	 * @see https://github.com/WordPress/mcp-adapter/issues/401
+	 *
+	 * @param string $uri The URI to check.
+	 *
+	 * @return bool True when the URI contains `{` or `}`.
+	 * @since n.e.x.t
+	 */
+	public static function is_uri_template( string $uri ): bool {
+		return str_contains( $uri, '{' ) || str_contains( $uri, '}' );
 	}
 
 	/**
