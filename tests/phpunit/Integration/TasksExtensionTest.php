@@ -230,6 +230,12 @@ final class TasksExtensionTest extends TestCase {
 		$this->assertSame( 'completed', $done['status'] );
 		$this->assertSame( array( 'doubled' => 10 ), $done['result']['structuredContent']['data'] );
 
+		// The target's error survives the gateway tool's own result shape.
+		$params['arguments']['parameters'] = array( 'value' => -1 );
+		$failing                           = $this->request( 'tools/call', $params )['result']['taskId'];
+		do_action( McpTaskManager::RUN_HOOK, $failing );
+		$this->assertTrue( $this->task_request( 'tasks/get', $failing )['result']['result']['isError'] );
+
 		$params['arguments']['ability_name'] = 'mcp-adapter/discover-abilities';
 		$params['arguments']['parameters']   = new \stdClass();
 		$this->assertSame( 'complete', $this->request( 'tools/call', $params )['result']['resultType'] );
@@ -625,7 +631,7 @@ final class TasksExtensionTest extends TestCase {
 		$this->assertSame( -32603, $error['code'] );
 		$this->assertSame( 0, self::$executions );
 
-		// A task that could not be scheduled for cleanup would outlive its TTL.
+		// A task that could not be scheduled for cleanup would outlive its TTL, so its run is never scheduled.
 		$scheduled     = array();
 		$block_cleanup = static function ( $pre, $event ) use ( &$scheduled ) {
 			$scheduled[] = $event;
@@ -636,10 +642,24 @@ final class TasksExtensionTest extends TestCase {
 		$error = $this->call_tool( 'optional', array( 'value' => 1 ) )['error'];
 		remove_filter( 'pre_schedule_event', $block_cleanup );
 		$this->assertSame( -32603, $error['code'] );
-		$this->assertCount( 2, $scheduled );
+		$this->assertSame( array( McpTaskManager::DELETE_HOOK ), array_column( $scheduled, 'hook' ) );
+		$this->assertNull( McpTaskManager::store()->get( $scheduled[0]->args[0] ) );
+
+		// A failed run event takes the cleanup event with it.
+		$scheduled = array();
+		$block_run = static function ( $pre, $event ) use ( &$scheduled ) {
+			$scheduled[] = $event;
+
+			return McpTaskManager::RUN_HOOK === $event->hook ? new \WP_Error( 'blocked', 'The run is blocked.' ) : $pre;
+		};
+		add_filter( 'pre_schedule_event', $block_run, 10, 2 );
+		$error = $this->call_tool( 'optional', array( 'value' => 1 ) )['error'];
+		remove_filter( 'pre_schedule_event', $block_run );
+		$this->assertSame( -32603, $error['code'] );
+		$this->assertSame( array( McpTaskManager::DELETE_HOOK, McpTaskManager::RUN_HOOK ), array_column( $scheduled, 'hook' ) );
 		$task_id = $scheduled[0]->args[0];
 		$this->assertNull( McpTaskManager::store()->get( $task_id ) );
-		$this->assertFalse( wp_next_scheduled( McpTaskManager::RUN_HOOK, array( $task_id ) ) );
+		$this->assertFalse( wp_next_scheduled( McpTaskManager::DELETE_HOOK, array( $task_id ) ) );
 
 		// A filter that returns something else leaves the default store in place.
 		add_filter( 'mcp_adapter_task_store', '__return_false' );

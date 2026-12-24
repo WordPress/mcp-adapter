@@ -175,10 +175,11 @@ final class McpTaskManager {
 			return new WP_Error( 'mcp_task_not_stored', 'The task could not be stored.' );
 		}
 
-		$scheduled = wp_schedule_single_event( time(), self::RUN_HOOK, array( $task['id'] ), true );
+		// Cleanup goes first: once the run event exists, cron can run the task before a later failure is reported.
+		// Rounded up, so cleanup never runs before the task expires for readers.
+		$scheduled = wp_schedule_single_event( (int) ceil( $now / 1000 ) + $ttl, self::DELETE_HOOK, array( $task['id'] ), true );
 		if ( true === $scheduled ) {
-			// Rounded up, so cleanup never runs before the task expires for readers.
-			$scheduled = wp_schedule_single_event( (int) ceil( $now / 1000 ) + $ttl, self::DELETE_HOOK, array( $task['id'] ), true );
+			$scheduled = wp_schedule_single_event( time(), self::RUN_HOOK, array( $task['id'] ), true );
 		}
 		// Without its cleanup event a task nobody polls again would never be deleted.
 		if ( is_wp_error( $scheduled ) ) {
