@@ -40,6 +40,28 @@ wp mcp-adapter serve --server=my-mcp-server --user=1
 wp mcp-adapter serve --server=public-server
 ```
 
+#### Sending a single request
+
+To test a server from the shell, pipe a JSON-RPC request into `wp mcp-adapter serve`. Under the `2025-11-25` revision the server answers every request except `initialize` with `Invalid Request: The 2025 lifecycle requires initialization before this request`, so a single request has two options.
+
+Select the `2026-07-28` revision in the request's `params._meta`. This revision needs no handshake: each request carries the protocol version and the client capabilities itself.
+
+```bash
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
+```
+
+Both `_meta` keys are required. The examples in these docs use this form.
+
+Or send the `2025-11-25` handshake (`initialize`, then `notifications/initialized`) before the request, in the same process:
+
+```bash
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"cli","version":"1"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' \
+  | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
+```
+
 ### `wp mcp-adapter list`
 
 Lists all available MCP servers and their configurations.

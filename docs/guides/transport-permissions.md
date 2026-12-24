@@ -209,15 +209,29 @@ function(): bool {
 
 ## Testing
 
-Test permission callbacks with different user roles:
+Transport permission callbacks run for HTTP requests (`HttpTransport`). `wp mcp-adapter serve` (STDIO) does not call them: it runs as the user given with `--user`, and only the abilities' own permission callbacks apply. So test the transport permission over HTTP, with an [Application Password](https://make.wordpress.org/core/2020/11/05/application-passwords-integration-guide/) for each user role:
 
 ```bash
-# Test as admin
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | wp mcp-adapter serve --user=admin --server=admin-server
+# Test as admin: returns 200 and the tool list
+curl -X POST "https://yoursite.com/wp-json/my-plugin/mcp-admin" \
+  --user "admin:application_password" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "MCP-Protocol-Version: 2026-07-28" \
+  -H "Mcp-Method: tools/list" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
 
-# Test as editor (should fail for admin-only server)
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | wp mcp-adapter serve --user=editor --server=admin-server
+# Test as editor: returns 403 rest_forbidden from the admin-only server
+curl -X POST "https://yoursite.com/wp-json/my-plugin/mcp-admin" \
+  --user "editor:application_password" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "MCP-Protocol-Version: 2026-07-28" \
+  -H "Mcp-Method: tools/list" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
+
+The `2026-07-28` revision needs no session, so one request is enough; over HTTP it also needs the `MCP-Protocol-Version` and `Mcp-Method` headers, matching the request body.
 
 ## Implementation Notes
 
