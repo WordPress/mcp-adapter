@@ -64,7 +64,10 @@ add_action( 'wp_abilities_api_init', function() {
         },
         'permission_callback' => function() {
             return current_user_can( 'read' );
-        }
+        },
+        'meta' => [
+            'public' => true // Expose to clients, including MCP
+        ]
     ]);
 });
 ```
@@ -97,11 +100,13 @@ Test your MCP server:
 **Using WP-CLI (STDIO transport):**
 ```bash
 # List available tools
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
 
-# Execute the site info tool
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"my-plugin-get-site-info","arguments":{"include_stats":true}}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
+# Execute the site info ability
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mcp-adapter-execute-ability","arguments":{"ability_name":"my-plugin/get-site-info","parameters":{"include_stats":true}},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
 ```
+
+The `_meta` field lets you send a single request without the MCP `initialize` handshake. See [Sending a Single Request](../guides/cli-usage.md#sending-a-single-request).
 
 **Using HTTP REST API:**
 ```bash

@@ -209,15 +209,27 @@ function(): bool {
 
 ## Testing
 
-Test permission callbacks with different user roles:
+Test permission callbacks over HTTP with different user roles, using an [Application Password](https://developer.wordpress.org/advanced-administration/security/application-passwords/) for each user:
 
 ```bash
 # Test as admin
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | wp mcp-adapter serve --user=admin --server=admin-server
+curl -X POST "https://yoursite.com/wp-json/my-plugin/mcp-admin" \
+  --user "admin:application_password" \
+  -H "Content-Type: application/json" \
+  -H "MCP-Protocol-Version: 2026-07-28" \
+  -H "Mcp-Method: tools/list" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
 
-# Test as editor (should fail for admin-only server)
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | wp mcp-adapter serve --user=editor --server=admin-server
+# Test as editor (fails with a 403 error on the admin-only server)
+curl -X POST "https://yoursite.com/wp-json/my-plugin/mcp-admin" \
+  --user "editor:application_password" \
+  -H "Content-Type: application/json" \
+  -H "MCP-Protocol-Version: 2026-07-28" \
+  -H "Mcp-Method: tools/list" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
+
+> **Note**: Transport permission callbacks only run for HTTP requests. `wp mcp-adapter serve` does not call them, so it can't be used to test them. Each ability's own `permission_callback` still applies there.
 
 ## Implementation Notes
 

@@ -117,9 +117,11 @@ The ability is automatically available via the default MCP server at `/wp-json/m
 
 ### Testing the Tool
 
+The default server runs abilities through its `mcp-adapter-execute-ability` tool. The `_meta` field lets you send a single request without the MCP `initialize` handshake. See [Sending a Single Request](../guides/cli-usage.md#sending-a-single-request).
+
 ```bash
 # Create a draft post using WP-CLI
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"my-plugin-create-post","arguments":{"title":"My First MCP Post","content":"This post was created using MCP!","status":"draft"}}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mcp-adapter-execute-ability","arguments":{"ability_name":"my-plugin/create-post","parameters":{"title":"My First MCP Post","content":"This post was created using MCP!","status":"draft"}},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
 ```
 
 ## Example 2: Resource - Site Configuration
@@ -170,10 +172,10 @@ The ability is automatically available via the default MCP server.
 
 ```bash
 # Read the site configuration resource
-echo '{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"wordpress://site/config"}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
+echo '{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"wordpress://site/config","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
 
 # List all available resources
-echo '{"jsonrpc":"2.0","id":1,"method":"resources/list","params":{}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
+echo '{"jsonrpc":"2.0","id":1,"method":"resources/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
 ```
 
 ## Example 3: Prompt - Code Review
@@ -188,9 +190,23 @@ add_action( 'wp_abilities_api_init', function() {
         'label' => 'Code Review Prompt',
         'description' => 'Generate a code review prompt with specific focus areas',
         'category' => 'site',
+        'input_schema' => [
+            'type' => 'object',
+            'properties' => [
+                'code' => [
+                    'type' => 'string',
+                    'description' => 'Code to review'
+                ],
+                'focus' => [
+                    'type' => 'string', // MCP prompt arguments are always strings
+                    'description' => 'Areas to focus on during review, separated by commas'
+                ]
+            ],
+            'required' => ['code']
+        ],
         'execute_callback' => function( $input ) {
-            $code = $input['code'] ?? '';
-            $focus = $input['focus'] ?? ['security', 'performance'];
+            $code = $input['code'];
+            $focus = $input['focus'] ?? 'security, performance';
             
             return [
                 'messages' => [
@@ -198,7 +214,7 @@ add_action( 'wp_abilities_api_init', function() {
                         'role' => 'user',
                         'content' => [
                             'type' => 'text',
-                            'text' => "Please review this code focusing on: " . implode(', ', $focus) . "\n\n```\n" . $code . "\n```",
+                            'text' => "Please review this code focusing on: " . $focus . "\n\n```\n" . $code . "\n```",
                             'annotations' => [
                                 'audience' => ['assistant'],
                                 'priority' => 0.9
@@ -213,18 +229,6 @@ add_action( 'wp_abilities_api_init', function() {
         },
         'meta' => [
             'public' => true, // Expose to clients, including MCP
-            'arguments' => [
-                [
-                    'name' => 'code',
-                    'description' => 'Code to review',
-                    'required' => true
-                ],
-                [
-                    'name' => 'focus',
-                    'description' => 'Areas to focus on during review',
-                    'required' => false
-                ]
-            ],
             'annotations' => [
                 'readOnlyHint' => true,
                 'idempotentHint' => true
@@ -243,10 +247,10 @@ The ability is automatically available via the default MCP server.
 
 ```bash
 # Get a code review prompt
-echo '{"jsonrpc":"2.0","id":1,"method":"prompts/get","params":{"name":"my-plugin-code-review","arguments":{"code":"function hello() { console.log(\"world\"); }","focus":["security","performance"]}}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
+echo '{"jsonrpc":"2.0","id":1,"method":"prompts/get","params":{"name":"my-plugin-code-review","arguments":{"code":"function hello() { console.log(\"world\"); }","focus":"security, performance"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
 
 # List all available prompts
-echo '{"jsonrpc":"2.0","id":1,"method":"prompts/list","params":{}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
+echo '{"jsonrpc":"2.0","id":1,"method":"prompts/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
 ```
 
 ## Key Points
@@ -269,13 +273,13 @@ All MCP components may include metadata in `meta.annotations`, which hint at how
 Use WP-CLI with the default server:
 ```bash
 # List all available tools
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
 
 # List all available resources  
-echo '{"jsonrpc":"2.0","id":1,"method":"resources/list","params":{}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
+echo '{"jsonrpc":"2.0","id":1,"method":"resources/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
 
 # List all available prompts
-echo '{"jsonrpc":"2.0","id":1,"method":"prompts/list","params":{}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
+echo '{"jsonrpc":"2.0","id":1,"method":"prompts/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
 ```
 
 ## Next Steps

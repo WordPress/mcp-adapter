@@ -40,6 +40,16 @@ wp mcp-adapter serve --server=my-mcp-server --user=1
 wp mcp-adapter serve --server=public-server
 ```
 
+#### Sending a Single Request
+
+To test a server without an MCP client, pipe one JSON-RPC request into the command:
+
+```bash
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | wp mcp-adapter serve --user=admin --server=mcp-adapter-default-server
+```
+
+The `_meta` field selects MCP `2026-07-28`, which has no `initialize` handshake. Without it, the server uses the `2025-11-25` lifecycle and rejects any request sent before `initialize` with `The 2025 lifecycle requires initialization before this request`.
+
 ### `wp mcp-adapter list`
 
 Lists all available MCP servers and their configurations.
