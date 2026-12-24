@@ -272,7 +272,8 @@ final class TasksExtensionTest extends TestCase {
 		$stored   = McpTaskManager::store()->get( $orphaned );
 		$this->assertIsArray( $stored );
 		McpTaskManager::store()->transition( $orphaned, array( 'queued' ), array( 'user_id' => $other ) );
-		wp_delete_user( $other );
+		// On multisite wp_delete_user() only removes the user from the site.
+		is_multisite() ? wpmu_delete_user( $other ) : wp_delete_user( $other );
 		do_action( McpTaskManager::RUN_HOOK, $orphaned );
 		McpTaskManager::store()->transition( $orphaned, array( 'failed' ), array( 'user_id' => $this->user_id ) );
 
