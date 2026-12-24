@@ -139,7 +139,7 @@ curl -s -X POST \
   --user "username:application_password" \
   -H "Content-Type: application/json" \
   -H "Mcp-Session-Id: $SESSION_ID" \
-  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 
 # 4. Terminate the session when done
 curl -s -X DELETE \
@@ -459,7 +459,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mcp-adapte
 curl -X POST "https://yoursite.com/wp-json/mcp/mcp-adapter-default-server" \
   --user "username:application_password" \
   -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
 
 ## Error Handling
