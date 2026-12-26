@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace WP\MCP\Cli;
 
 use WP\MCP\Core\McpAdapter;
+use WP\MCP\Core\McpSupport;
 use WP\MCP\Core\McpVersionNegotiator;
 use function WP_CLI\Utils\format_items;
 
@@ -57,6 +58,10 @@ final class McpCommand extends \WP_CLI_Command {
 	public function serve( array $args, array $assoc_args ): void {
 
 		// Get the MCP adapter instance
+		if ( ! McpSupport::is_enabled() ) {
+			\WP_CLI::error( 'MCP is turned off on this site.' );
+		}
+
 		$adapter = McpAdapter::instance();
 
 		// Get all registered servers
@@ -146,6 +151,12 @@ final class McpCommand extends \WP_CLI_Command {
 					implode( ', ', McpVersionNegotiator::SUPPORTED_PROTOCOL_VERSIONS )
 				)
 			);
+		}
+
+		if ( ! McpSupport::is_enabled() ) {
+			\WP_CLI::line( 'MCP is turned off on this site.' );
+
+			return;
 		}
 
 		$adapter = McpAdapter::instance();

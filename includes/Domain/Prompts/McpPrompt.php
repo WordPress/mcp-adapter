@@ -262,6 +262,15 @@ final class McpPrompt implements McpComponentInterface {
 	}
 
 	/**
+	 * Whether this prompt delegates execution to a WordPress Ability.
+	 *
+	 * @since n.e.x.t
+	 */
+	public function is_ability_backed(): bool {
+		return null !== $this->ability;
+	}
+
+	/**
 	 * Execute the prompt.
 	 *
 	 * @param mixed $arguments Prompt arguments.

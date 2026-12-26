@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file, per [the Keep a Changelog standard](http://keepachangelog.com/), and will adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Site owners can turn MCP off for the whole site with `define( 'WP_MCP_SUPPORT', false );` in `wp-config.php`, or with the `mcp_adapter_enabled` filter. A false constant wins over the filter. When MCP is off, the adapter creates no server, so its MCP routes do not exist, `mcp_adapter_init` does not fire, `McpAdapter::create_server()` returns a `WP_Error`, and `wp mcp-adapter serve` reports that MCP is turned off. This also applies when another plugin bundles MCP Adapter as a package, as long as the copy that loads has the switch.
+- MCP Adapter checks `wp_supports_abilities( 'mcp' )` where WordPress provides it (proposed for WordPress 7.3). When the Abilities API or its `mcp` channel is turned off, the default server is not created, and other servers leave out the tools, resources, and prompts that are created from abilities. Their callable tools, resources, and prompts keep working.
+
+### Developer
+- Added `McpSupport::is_enabled()`, `McpSupport::supports_abilities()`, `McpResource::is_ability_backed()`, and `McpPrompt::is_ability_backed()`.
+
 ## [0.7.4] - 2026-12-16
 
 ### Fixed

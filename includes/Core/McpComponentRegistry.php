@@ -85,6 +85,18 @@ class McpComponentRegistry {
 	private bool $should_record_component_registration;
 
 	/**
+	 * Whether abilities can be reached through MCP on this site.
+	 *
+	 * When false, ability-backed components are left out without a log entry: the site
+	 * owner turned abilities off, so their absence is not an error.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @var bool
+	 */
+	private bool $are_abilities_supported;
+
+	/**
 	 * Constructor.
 	 *
 	 * @param \WP\MCP\Core\McpServer $mcp_server MCP server instance.
@@ -102,6 +114,8 @@ class McpComponentRegistry {
 		$this->error_handler         = $error_handler;
 		$this->observability_handler = $observability_handler;
 		$this->schemas               = $schemas;
+
+		$this->are_abilities_supported = McpSupport::supports_abilities();
 
 		/**
 		 * Filters whether component registration events should be recorded for observability.
@@ -147,6 +161,10 @@ class McpComponentRegistry {
 	private function register_single_tool( $tool_item ): void {
 		// Case 0: McpTool instance.
 		if ( $tool_item instanceof McpTool ) {
+			if ( ! $this->are_abilities_supported && $tool_item->is_ability_backed() ) {
+				return;
+			}
+
 			$added = $this->add_mcp_tool( $tool_item );
 			$this->track_registration( 'tool', $tool_item->get_name(), $added ? 'success' : 'failed' );
 
@@ -155,6 +173,10 @@ class McpComponentRegistry {
 
 		// Case 1: String - treat as ability name.
 		if ( is_string( $tool_item ) ) {
+			if ( ! $this->are_abilities_supported ) {
+				return;
+			}
+
 			$this->register_ability_tool( $tool_item );
 
 			return;
@@ -286,6 +308,10 @@ class McpComponentRegistry {
 	private function register_single_resource( $resource_item ): void {
 		// Case 0: McpResource instance.
 		if ( $resource_item instanceof McpResource ) {
+			if ( ! $this->are_abilities_supported && $resource_item->is_ability_backed() ) {
+				return;
+			}
+
 			$added = $this->add_mcp_resource( $resource_item );
 			$this->track_registration( 'resource', $resource_item->get_uri(), $added ? 'success' : 'failed' );
 
@@ -294,6 +320,10 @@ class McpComponentRegistry {
 
 		// Case 1: String - treat as ability name.
 		if ( is_string( $resource_item ) ) {
+			if ( ! $this->are_abilities_supported ) {
+				return;
+			}
+
 			$this->register_ability_resource( $resource_item );
 
 			return;
@@ -421,6 +451,10 @@ class McpComponentRegistry {
 	private function register_single_prompt( $prompt_item ): void {
 		// Case 0: McpPrompt instance.
 		if ( $prompt_item instanceof McpPrompt ) {
+			if ( ! $this->are_abilities_supported && $prompt_item->is_ability_backed() ) {
+				return;
+			}
+
 			$added = $this->add_mcp_prompt( $prompt_item );
 			$this->track_registration( 'prompt', $prompt_item->get_name(), $added ? 'success' : 'failed' );
 
@@ -444,6 +478,10 @@ class McpComponentRegistry {
 			}
 
 			// Treat as ability name.
+			if ( ! $this->are_abilities_supported ) {
+				return;
+			}
+
 			$this->register_ability_prompt( $prompt_item );
 
 			return;

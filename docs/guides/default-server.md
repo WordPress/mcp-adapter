@@ -78,6 +78,53 @@ add_filter( 'mcp_adapter_create_default_server', '__return_false' );
 
 When disabled, the three built-in meta-tools (`mcp-adapter/discover-abilities`, `mcp-adapter/get-ability-info`, `mcp-adapter/execute-ability`) are not registered and the default server endpoint is not created.
 
+### Turning MCP off for the whole site
+
+`mcp_adapter_create_default_server` only covers the default server. To stop every server the adapter creates, including the ones other plugins create on `mcp_adapter_init`, turn MCP off:
+
+```php
+// In wp-config.php. A false constant wins, so no plugin can turn MCP back on.
+define( 'WP_MCP_SUPPORT', false );
+
+// Or with a filter, when the constant is not set.
+add_filter( 'mcp_adapter_enabled', '__return_false' );
+```
+
+When MCP is off:
+
+- `mcp_adapter_init` does not fire and `create_server()` returns a `WP_Error` with the code `mcp_disabled`, so no server and no route is created.
+- `wp mcp-adapter serve` and `wp mcp-adapter list` report that MCP is turned off. A `serve` process that is already running keeps its server until it stops.
+- `McpSupport::is_enabled()` returns false.
+
+Add the filter before `rest_api_init` (before `init` under WP-CLI). A filter added after the servers exist does not remove them.
+
+The switch applies when a plugin bundles MCP Adapter as a package, as long as the copy that loads has the switch. It does not cover a server that code builds directly with `new McpServer()`.
+
+### When abilities are turned off
+
+A change proposed for WordPress 7.3 adds `wp_supports_abilities()`. Site owners can turn the Abilities API off with `define( 'WP_ABILITIES_SUPPORT', false );`, or close one channel to it with the `wp_supports_abilities_channel` filter. MCP Adapter checks the `mcp` channel:
+
+```php
+add_filter(
+	'wp_supports_abilities_channel',
+	static function ( $is_enabled, $channel ) {
+		return 'mcp' === $channel ? false : $is_enabled;
+	},
+	10,
+	2
+);
+```
+
+When `wp_supports_abilities( 'mcp' )` returns false:
+
+- The default server is not created at all, and its three meta-tools are not registered. This includes tools that other plugins add to it through `mcp_adapter_default_server_config`.
+- Custom servers leave out the tools, resources, and prompts that are created from abilities, without a log entry.
+- Callable tools, resources, and prompts on custom servers keep working. To stop those too, turn MCP off.
+
+The adapter cannot see what a callable does. If your callable tool runs an ability in its own code, check `McpSupport::supports_abilities()` and do not register the tool when it returns false.
+
+On WordPress versions without `wp_supports_abilities()`, abilities are always reachable through MCP.
+
 ### Extending the default server
 
 Use the `mcp_adapter_default_server_config` filter to modify the default server's configuration before it is created. The filter receives the full configuration array and must return an array — it is merged with defaults via `wp_parse_args()`:
