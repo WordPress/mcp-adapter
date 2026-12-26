@@ -1,6 +1,6 @@
 # Transport Permission Callbacks
 
-Transport permission callbacks provide custom authentication for your MCP servers. By default, servers use `is_user_logged_in()`, but you can implement custom authentication logic.
+Transport permission callbacks provide custom authentication for your MCP servers. By default, servers require the `read` capability (`current_user_can( 'read' )`), but you can implement custom authentication logic.
 
 ## Basic Usage
 
@@ -20,7 +20,7 @@ $adapter->create_server(
     ['my-plugin/tool'], // tools
     [], // resources
     [], // prompts
-    // No permission callback = uses is_user_logged_in()
+    // No permission callback = uses current_user_can( 'read' )
 );
 ```
 
@@ -73,8 +73,10 @@ function(): WP_Error|bool {
 }
 ```
 
+The `WP_Error` message is only logged. The client receives WordPress's generic `rest_forbidden` error, with status 401 for logged-out users and 403 for logged-in users.
+
 ### Error Handling
-- **Automatic Fallback**: Exceptions fall back to `is_user_logged_in()`
+- **Fails Closed**: Access is denied if the callback throws an exception or returns a `WP_Error`
 - **Error Logging**: Callback failures are logged
 - **Secure Default**: Always requires authentication
 
@@ -227,7 +229,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | wp mcp-adapt
 - **Return types**: `bool` or `WP_Error`
 
 ### Error Handling
-- Exceptions automatically fall back to `is_user_logged_in()`
+- Access is denied if the callback throws an exception or returns a `WP_Error`
 - All failures are logged with context
 - Secure default behavior
 
