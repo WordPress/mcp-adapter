@@ -40,7 +40,7 @@ $adapter->create_server(
     [\WP\MCP\Transport\HttpTransport::class],
     \WP\MCP\Infrastructure\ErrorHandling\ErrorLogMcpErrorHandler::class,
     \WP\MCP\Infrastructure\Observability\NullMcpObservabilityHandler::class,
-    ['my-plugin/admin-tool'], // tools
+    ['my-plugin/admin-tool'], // tools: replace with an ability you have registered
     [], // resources
     [], // prompts
     function(): bool {  // Permission callback
