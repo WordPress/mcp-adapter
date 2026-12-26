@@ -62,6 +62,11 @@ final class Plugin {
 			define( 'WP_MCP_DIR', plugin_dir_path( __DIR__ ) );
 		}
 
+		// A bundled copy older than 0.7.0 defines this in its entry point, before any version is selected.
+		if ( defined( 'WP_MCP_VERSION' ) ) {
+			return;
+		}
+
 		/**
 		 * Plugin version.
 		 */

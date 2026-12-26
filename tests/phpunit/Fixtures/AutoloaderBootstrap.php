@@ -19,6 +19,7 @@ $wp_mcp_test_root      = dirname( __DIR__, 3 );
 $wp_mcp_test_scenario  = $argv[2];
 $wp_mcp_test_notices   = array();
 $wp_mcp_test_before    = array();
+$wp_mcp_test_warnings  = array();
 $wp_mcp_test_bundler   = sys_get_temp_dir() . '/mcp-adapter-bundler-' . uniqid();
 $wp_mcp_test_canonical = sys_get_temp_dir() . '/mcp-adapter-canonical-' . uniqid();
 
@@ -55,7 +56,7 @@ tests_add_filter(
 	'pre_option_active_plugins',
 	static function () use ( $wp_mcp_test_canonical, $wp_mcp_test_scenario, $wp_mcp_test_bundler ) {
 		$plugins = array( $wp_mcp_test_bundler . '/plugin.php' );
-		if ( in_array( $wp_mcp_test_scenario, array( 'discoverable', 'newer' ), true ) ) {
+		if ( in_array( $wp_mcp_test_scenario, array( 'discoverable', 'newer', 'entry-returns-early', 'full-copy-first' ), true ) ) {
 			$plugins[] = $wp_mcp_test_canonical . '/mcp-adapter.php';
 		}
 		return $plugins;
@@ -74,6 +75,17 @@ tests_add_filter(
 	2
 );
 tests_add_filter( 'doing_it_wrong_trigger_error', '__return_false' );
+
+// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Collects the redefinition warnings a request would log.
+set_error_handler(
+	static function ( $severity, $message ) use ( &$wp_mcp_test_warnings ) {
+		if ( false === strpos( $message, 'WP_MCP_' ) ) {
+			return false;
+		}
+		$wp_mcp_test_warnings[] = $message;
+		return true;
+	}
+);
 
 tests_add_filter(
 	'muplugins_loaded',
@@ -146,7 +158,19 @@ tests_add_filter(
 
 		// The canonical Composer fallback must not mask a plugin that fails to register its own manifest.
 		$wp_mcp_test_composer->unregister();
-		require $wp_mcp_test_bundler . '/vendor/autoload_packages.php';
+		if ( 'entry-returns-early-composer' === $wp_mcp_test_scenario ) {
+			// A plain Composer bundler: its class map is registered without any version arbitration.
+			spl_autoload_register(
+				static function ( $class_name ) use ( $wp_mcp_test_bundler ) {
+					if ( McpAdapter::class !== $class_name ) {
+						return;
+					}
+					require $wp_mcp_test_bundler . '/McpAdapter.php';
+				}
+			);
+		} else {
+			require $wp_mcp_test_bundler . '/vendor/autoload_packages.php';
+		}
 		$wp_mcp_test_before['class_loaded'] = class_exists( McpAdapter::class, false );
 		if ( 'preloaded' === $wp_mcp_test_scenario ) {
 			class_exists( McpAdapter::class );
@@ -156,6 +180,17 @@ tests_add_filter(
 			file_put_contents( $wp_mcp_test_bundler . '/Autoloader.php', '<?php namespace WP\\MCP; final class Autoloader { public static function autoload(): bool { return true; } }' );
 			require $wp_mcp_test_bundler . '/Autoloader.php';
 			class_exists( McpAdapter::class );
+		}
+		if ( in_array( $wp_mcp_test_scenario, array( 'entry-returns-early', 'entry-returns-early-composer', 'full-copy-first' ), true ) ) {
+			// The 0.6.1 entry point defines its constants, then declares its loader. Without a nested vendor folder it stops there.
+			define( 'WP_MCP_DIR', $wp_mcp_test_bundler . '/' );
+			define( 'WP_MCP_VERSION', '0.6.1' );
+			$loaded = 'full-copy-first' === $wp_mcp_test_scenario ? 'true' : 'false';
+			file_put_contents( $wp_mcp_test_bundler . '/Autoloader.php', '<?php namespace WP\\MCP; final class Autoloader { public static function autoload(): bool { return ' . $loaded . '; } }' );
+			require $wp_mcp_test_bundler . '/Autoloader.php';
+			if ( WP\MCP\Autoloader::autoload() ) {
+				WP\MCP\Plugin::instance();
+			}
 		}
 		$load_canonical = static function () use ( $wp_mcp_test_canonical, $wp_mcp_test_composer ) {
 			require $wp_mcp_test_canonical . '/mcp-adapter.php';
@@ -175,6 +210,18 @@ ob_start();
 require $argv[1] . '/includes/bootstrap.php';
 ob_end_clean();
 
+// The adapter runs when an instance is waiting for the REST API: that is what registers the MCP routes.
+$wp_mcp_test_running = false;
+foreach ( $GLOBALS['wp_filter']['rest_api_init']->callbacks ?? array() as $wp_mcp_test_callbacks ) {
+	foreach ( $wp_mcp_test_callbacks as $wp_mcp_test_callback ) {
+		if ( ! is_array( $wp_mcp_test_callback['function'] ) || ! $wp_mcp_test_callback['function'][0] instanceof McpAdapter ) {
+			continue;
+		}
+
+		$wp_mcp_test_running = true;
+	}
+}
+
 $wp_mcp_test_result = array(
 	'before_class_loaded' => $wp_mcp_test_before['class_loaded'],
 	'version'             => McpAdapter::VERSION,
@@ -184,6 +231,8 @@ $wp_mcp_test_result = array(
 	'plugin_file'         => class_exists( 'WP\\MCP\\Plugin', false ) ? ( new ReflectionClass( 'WP\\MCP\\Plugin' ) )->getFileName() : null,
 	'canonical_directory' => $wp_mcp_test_canonical . '/',
 	'notices'             => $wp_mcp_test_notices,
+	'running'             => $wp_mcp_test_running,
+	'warnings'            => $wp_mcp_test_warnings,
 );
 
 echo wp_json_encode( $wp_mcp_test_result );

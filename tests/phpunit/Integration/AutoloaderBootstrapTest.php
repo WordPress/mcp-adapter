@@ -89,7 +89,7 @@ final class AutoloaderBootstrapTest extends TestCase {
 	 * Before, the second Autoloader class declaration was "Cannot declare class WP\\MCP\\Autoloader"
 	 * on every request, which took the whole site down.
 	 *
-	 * @since 0.7.2
+	 * @since 0.7.5
 	 */
 	public function test_bundled_entry_point_loaded_first_is_reported_not_fatal(): void {
 		$result = $this->bootstrap_wordpress( 'bundled-entry' );
@@ -99,6 +99,50 @@ final class AutoloaderBootstrapTest extends TestCase {
 		$this->assertFalse( $result['plugin_loaded'] );
 		$this->assertCount( 1, $result['notices'] );
 		$this->assertStringContainsString( 'Another version of MCP Adapter is already loaded', $result['notices'][0] );
+	}
+
+	/**
+	 * A bundled entry point that stops before starting its copy leaves the installed plugin to run.
+	 *
+	 * Otherwise both copies stand down, and the site has no MCP routes and no notice.
+	 *
+	 * @dataProvider provide_entry_points_that_return_early
+	 * @param string $scenario How the bundler registers its classes.
+	 * @since 0.7.5
+	 */
+	public function test_installed_plugin_runs_when_the_bundled_entry_point_returns_early( string $scenario ): void {
+		$result = $this->bootstrap_wordpress( $scenario );
+
+		$this->assertSame( $result['canonical_directory'] . 'includes/Core/McpAdapter.php', $result['class_file'] );
+		$this->assertTrue( $result['running'], 'Nothing registers the MCP routes.' );
+		$this->assertSame( array(), $result['notices'] );
+		$this->assertSame( array(), $result['warnings'] );
+	}
+
+	/**
+	 * Supplies bundlers whose copy of the entry point finds no nested vendor folder.
+	 *
+	 * @return array<string, array{string}>
+	 * @since 0.7.5
+	 */
+	public static function provide_entry_points_that_return_early(): array {
+		return array(
+			'Jetpack Autoloader bundler' => array( 'entry-returns-early' ),
+			'plain Composer bundler'     => array( 'entry-returns-early-composer' ),
+		);
+	}
+
+	/**
+	 * A complete older copy that loads first has defined the constants already: they are not defined again.
+	 *
+	 * @since 0.7.5
+	 */
+	public function test_constants_of_a_complete_older_copy_are_not_redefined(): void {
+		$result = $this->bootstrap_wordpress( 'full-copy-first' );
+
+		$this->assertSame( $result['canonical_directory'] . 'includes/Core/McpAdapter.php', $result['class_file'] );
+		$this->assertTrue( $result['running'] );
+		$this->assertSame( array(), $result['warnings'] );
 	}
 
 	/**
