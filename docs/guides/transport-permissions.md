@@ -73,6 +73,8 @@ function(): WP_Error|bool {
 }
 ```
 
+The `WP_Error` message is only logged. The client receives WordPress's generic `rest_forbidden` error, with status 401 for logged-out users and 403 for logged-in users.
+
 ### Error Handling
 - **Fails Closed**: Access is denied if the callback throws an exception or returns a `WP_Error`
 - **Error Logging**: Callback failures are logged
