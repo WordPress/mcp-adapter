@@ -186,7 +186,7 @@ The omitted fields are required. See [Creating Abilities](creating-abilities.md)
 
 ### Keep Callbacks Fast
 
-The callback runs four times for each HTTP request: once to authorize the request, and once for each of the route's three methods (`POST`, `GET`, `DELETE`) when WordPress builds the `Allow` header. A callback that fails is therefore logged four times. Avoid side effects, such as incrementing a rate-limit counter, because they would also run four times.
+The callback usually runs four times per HTTP request: once to authorize it, and once for each of the route's methods (`POST`, `GET`, `DELETE`) when WordPress builds the `Allow` header. Exceptions and `WP_Error` results are logged each time. Avoid side effects, such as incrementing a rate-limit counter.
 
 ```php
 // ✅ Good: Simple and direct
