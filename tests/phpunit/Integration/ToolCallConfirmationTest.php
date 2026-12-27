@@ -532,4 +532,155 @@ final class ToolCallConfirmationTest extends ToolCallConfirmationTestCase {
 		$this->assertSame( 0, self::runs() );
 		$this->assertSame( -32602, $this->call( $this->makeServer( array( $this->tool( 'test/confirm-delete' ) ) ), $this->tool( 'test/confirm-delete' )->get_name(), array( 'id' => 7 ), array( 'requestState' => 'mcp-adapter-confirmation.' . str_repeat( 'a', 32 ) ), Schemas::V2025_11_25 )['error']['code'] );
 	}
+
+	/** A confirmed call that ran but broke afterwards is reported, not run again. */
+	public function test_retry_after_an_unclean_run_does_not_run_again(): void {
+		add_filter( 'mcp_adapter_tool_call_requires_confirmation', '__return_true' );
+		$arguments = array(
+			'id' => 7,
+			ToolCallConfirmation::TOKEN_ARGUMENT => $this->token_from( $this->call_ability( 'test/confirm-delete', array( 'id' => 7 ) ) ),
+		);
+		$broken    = static function (): array {
+			throw new \RuntimeException( 'Broken result filter' );
+		};
+		$tool      = $this->tool( 'test/confirm-delete' );
+
+		add_filter( 'mcp_adapter_tool_call_result', $broken );
+		$first = $this->call( $this->makeServer( array( $tool ) ), $tool->get_name(), $arguments );
+		remove_filter( 'mcp_adapter_tool_call_result', $broken );
+		$this->assertArrayHasKey( 'error', $first );
+		$this->assertSame( 1, self::runs() );
+
+		$retry = $this->call_ability( 'test/confirm-delete', $arguments );
+		$this->assertTrue( $retry['isError'] );
+		$this->assertStringContainsString( 'did not finish cleanly', $retry['content'][0]['text'] );
+		$this->assertSame( 1, self::runs() );
+	}
+
+	/** A result too large to keep is not replayed, and the call still runs only once. */
+	public function test_retry_after_a_large_result_does_not_run_again(): void {
+		add_filter( 'mcp_adapter_tool_call_requires_confirmation', '__return_true' );
+		add_filter(
+			'mcp_adapter_tool_call_result',
+			static function (): array {
+				return array( 'text' => str_repeat( 'a', 600000 ) );
+			}
+		);
+		$arguments = array(
+			'id' => 7,
+			ToolCallConfirmation::TOKEN_ARGUMENT => $this->token_from( $this->call_ability( 'test/confirm-delete', array( 'id' => 7 ) ) ),
+		);
+
+		$this->assertFalse( $this->call_ability( 'test/confirm-delete', $arguments )['isError'] );
+		$retry = $this->call_ability( 'test/confirm-delete', $arguments );
+		$this->assertTrue( $retry['isError'] );
+		$this->assertStringContainsString( 'too large to keep', $retry['content'][0]['text'] );
+		$this->assertSame( 1, self::runs() );
+	}
+
+	/** A yes in the client's form covers the input the person saw, not another one. */
+	public function test_form_answer_is_bound_to_the_input(): void {
+		add_filter( 'mcp_adapter_tool_call_requires_confirmation', '__return_true' );
+		$answer = array(
+			'requestState'   => $this->call_modern( 'test/confirm-delete', array( 'id' => 7 ) )['result']['requestState'],
+			'inputResponses' => array( ToolCallConfirmation::INPUT_KEY => self::yes() ),
+		);
+
+		$other = $this->call_modern( 'test/confirm-delete', array( 'id' => 8 ), $answer )['result'];
+		$this->assertTrue( $other['isError'] );
+		$this->assertStringContainsString( 'different call', $other['content'][0]['text'] );
+		$this->assertSame( 0, self::runs() );
+	}
+
+	/** A conversation token cannot be sent back as an elicitation state. */
+	public function test_conversation_token_is_not_an_elicitation_state(): void {
+		add_filter( 'mcp_adapter_tool_call_requires_confirmation', '__return_true' );
+		$token  = $this->token_from( $this->call_ability( 'test/confirm-delete', array( 'id' => 7 ) ) );
+		$answer = array(
+			'requestState'   => 'mcp-adapter-confirmation.' . $token,
+			'inputResponses' => array( ToolCallConfirmation::INPUT_KEY => self::yes() ),
+		);
+
+		$result = $this->call_modern( 'test/confirm-delete', array( 'id' => 7 ), $answer )['result'];
+		$this->assertTrue( $result['isError'] );
+		$this->assertStringContainsString( 'unknown or expired', $result['content'][0]['text'] );
+		$this->assertSame( 0, self::runs() );
+	}
+
+	/** One yes covers at most three follow-ups; the question does not name any other. */
+	public function test_follow_ups_are_limited_to_three(): void {
+		add_filter( 'mcp_adapter_tool_call_requires_confirmation', '__return_true' );
+		add_filter(
+			'mcp_adapter_tool_call_confirmation_follow_ups',
+			static function (): array {
+				return array_map(
+					static function ( string $plugin ): array {
+						return array(
+							'ability' => 'test/confirm-activate',
+							'input'   => array( 'plugin' => $plugin ),
+							'summary' => 'Activate ' . $plugin,
+						);
+					},
+					array( 'one', 'two', 'three', 'four' )
+				);
+			}
+		);
+
+		$asked = $this->call_ability( 'test/confirm-delete', array( 'id' => 7 ) );
+		$this->assertStringContainsString( 'Activate three', $asked['content'][0]['text'] );
+		$this->assertStringNotContainsString( 'Activate four', $asked['content'][0]['text'] );
+
+		$this->call_ability( 'test/confirm-delete', array( 'id' => 7, ToolCallConfirmation::TOKEN_ARGUMENT => $this->token_from( $asked ) ) );
+		$this->assertFalse( $this->call_ability( 'test/confirm-activate', array( 'plugin' => 'three' ) )['isError'] );
+		$this->assertTrue( $this->call_ability( 'test/confirm-activate', array( 'plugin' => 'four' ) )['isError'] );
+		$this->assertSame( 1, self::runs( 'test/confirm-activate' ) );
+	}
+
+	/** A long input is shortened in the question; the token still covers all of it. */
+	public function test_long_input_is_shortened_in_the_question(): void {
+		add_filter( 'mcp_adapter_tool_call_requires_confirmation', '__return_true' );
+		$plugin = str_repeat( 'a', 600 );
+
+		$asked = $this->call_ability( 'test/confirm-uninstall', array( 'plugin' => $plugin . 'b' ) );
+		$this->assertStringContainsString( 'aaa...', $asked['content'][0]['text'] );
+		$this->assertStringNotContainsString( $plugin, $asked['content'][0]['text'] );
+		$token = $this->token_from( $asked );
+
+		// The difference is past the shortened part, so only the binding can catch it.
+		$other = $this->call_ability( 'test/confirm-uninstall', array( 'plugin' => $plugin . 'c', ToolCallConfirmation::TOKEN_ARGUMENT => $token ) );
+		$this->assertStringContainsString( 'different call', $other['content'][0]['text'] );
+		$this->assertFalse( $this->call_ability( 'test/confirm-uninstall', array( 'plugin' => $plugin . 'b', ToolCallConfirmation::TOKEN_ARGUMENT => $token ) )['isError'] );
+		$this->assertSame( 1, self::runs( 'test/confirm-uninstall' ) );
+	}
+
+	/** An Ability whose input is not an object is asked about with the value it receives. */
+	public function test_wrapped_input_is_unwrapped_for_the_question(): void {
+		add_filter( 'mcp_adapter_tool_call_requires_confirmation', '__return_true' );
+		$received = array();
+		$this->register_ability_in_hook(
+			'test/confirm-scalar',
+			array(
+				'label'               => 'Delete by number',
+				'description'         => 'Destructive test Ability with a scalar input.',
+				'category'            => 'test',
+				'input_schema'        => array( 'type' => 'integer' ),
+				'permission_callback' => '__return_true',
+				'execute_callback'    => static function ( $input ) use ( &$received ): array {
+					$received[] = $input;
+					return array( 'ok' => true );
+				},
+				'meta'                => array(
+					'annotations' => array( 'destructive' => true ),
+					'mcp'         => array( 'public' => true ),
+				),
+			)
+		);
+
+		$asked = $this->call_ability( 'test/confirm-scalar', array( 'input' => 7 ) );
+		$this->assertStringContainsString( 'Delete by number (test/confirm-scalar) with 7', $asked['content'][0]['text'] );
+		$this->assertSame( array(), $received );
+
+		$this->assertFalse( $this->call_ability( 'test/confirm-scalar', array( 'input' => 7, ToolCallConfirmation::TOKEN_ARGUMENT => $this->token_from( $asked ) ) )['isError'] );
+		$this->assertSame( array( 7 ), $received );
+	}
 }
