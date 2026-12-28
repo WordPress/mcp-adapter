@@ -164,14 +164,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.5', '8.4', '8.3', '8.2', '8.1', '8.0', '7.4']
+        php: ['8.6', '8.5', '8.4', '8.3', '8.2', '8.1', '8.0', '7.4']
         wp: [latest, trunk, '7.1', '7.0', '6.9']
         coverage: [false]
         include:
-          - php: '8.5'
+          - php: '8.6'
             wp: latest
             coverage: true
-          - php: '8.5'
+          - php: '8.6'
             wp: trunk
             coverage: true
     env:
