@@ -222,6 +222,10 @@ class RegisterAbilityAsMcpResource {
 			);
 		}
 
+		if ( McpValidator::is_uri_template( $uri ) ) {
+			return $this->uri_template_error( $uri );
+		}
+
 		/**
 		 * Filters the MCP resource URI derived from an ability.
 		 *
@@ -244,7 +248,32 @@ class RegisterAbilityAsMcpResource {
 			);
 		}
 
+		if ( McpValidator::is_uri_template( $filtered_uri ) ) {
+			return $this->uri_template_error( $filtered_uri );
+		}
+
 		return $filtered_uri;
+	}
+
+	/**
+	 * Build the error for a URI template, which cannot be registered as a resource yet.
+	 *
+	 * @param string $uri The URI template.
+	 *
+	 * @return \WP_Error The error.
+	 * @since n.e.x.t
+	 */
+	private function uri_template_error( string $uri ): WP_Error {
+		return new WP_Error(
+			'resource_uri_template_unsupported',
+			sprintf(
+			/* translators: 1: ability name, 2: resource URI, 3: issue URL */
+				__( "Resource URI '%2\$s' for ability '%1\$s' is a URI template. Resource templates are not supported yet; use a URI without '{' or '}'. See %3\$s.", 'mcp-adapter' ),
+				$this->ability->get_name(),
+				$uri,
+				'https://github.com/WordPress/mcp-adapter/issues/401'
+			)
+		);
 	}
 
 	/**
