@@ -22,7 +22,7 @@ jobs:
           "login": true,
           "landingPage": "/wp-admin/plugins.php",
           "preferredVersions": {
-            "php": "8.5",
+            "php": "8.6",
             "wp": "latest"
           },
           "features": {

@@ -3,7 +3,7 @@
 	"landingPage": "/wp-admin/plugins.php",
 	"login": true,
 	"preferredVersions": {
-		"php": "8.5",
+		"php": "8.6",
 		"wp": "latest"
 	},
 	"features": {
