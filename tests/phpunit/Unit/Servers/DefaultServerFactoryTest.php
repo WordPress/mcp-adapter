@@ -50,6 +50,62 @@ final class DefaultServerFactoryTest extends TestCase {
 		$initialized_property->setValue( null, false );
 	}
 
+	public function test_rest_route_discovery_does_not_load_abilities(): void {
+		global $wp_rest_server;
+		$previous = $wp_rest_server;
+		$registry = new \ReflectionProperty( \WP_Abilities_Registry::class, 'instance' );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$registry->setAccessible( true );
+		}
+		$original = $registry->getValue();
+		$registry->setValue( null, null );
+		$before = did_action( 'wp_abilities_api_init' );
+
+		try {
+			$wp_rest_server = null;
+			add_action( 'rest_api_init', array( $this->adapter, 'init' ), 15 );
+			$routes = rest_get_server()->get_routes();
+			$this->assertArrayHasKey( '/mcp/mcp-adapter-default-server', $routes );
+			$this->assertSame( 200, rest_do_request( '/wp/v2/types/post' )->get_status() );
+			$this->assertSame( 401, rest_do_request( '/mcp/mcp-adapter-default-server' )->get_status() );
+			$this->assertSame( $before, did_action( 'wp_abilities_api_init' ) );
+
+			$server = $this->adapter->get_server( 'mcp-adapter-default-server' );
+			$this->assertNotNull( $server );
+			$this->assertSame( 3, $server->count_tools() );
+			$this->assertNotNull( $server->get_mcp_tool( 'mcp-adapter-discover-abilities' ) );
+			$this->assertGreaterThan( 0, $server->count_resources() );
+			$this->assertSame( $before + 1, did_action( 'wp_abilities_api_init' ) );
+		} finally {
+			$registry->setValue( null, $original );
+			$wp_rest_server = $previous;
+		}
+	}
+
+	public function test_filtered_server_keeps_discovered_components_and_custom_route(): void {
+		global $wp_rest_server;
+		$previous = $wp_rest_server;
+		add_filter(
+			'mcp_adapter_default_server_config',
+			function ( array $config ): array {
+				$this->assertContains( 'test/resource', $config['resources'] );
+				$config['server_route_namespace'] = 'custom/v1';
+				$config['server_route']           = 'example';
+				return $config;
+			}
+		);
+
+		try {
+			$wp_rest_server = null;
+			add_action( 'rest_api_init', array( $this->adapter, 'init' ), 15 );
+			$routes = rest_get_server()->get_routes();
+			$this->assertArrayHasKey( '/custom/v1/example', $routes );
+			$this->assertArrayNotHasKey( '/mcp/mcp-adapter-default-server', $routes );
+		} finally {
+			$wp_rest_server = $previous;
+		}
+	}
+
 	public function test_create_registers_default_server(): void {
 		// Mock being inside mcp_adapter_init
 		global $wp_current_filter;

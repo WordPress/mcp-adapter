@@ -11,6 +11,7 @@ namespace WP\MCP\Servers;
 
 use WP\MCP\Abilities\McpAbilityExposure;
 use WP\MCP\Core\McpAdapter;
+use WP\MCP\Core\McpComponentRegistry;
 use WP\MCP\Infrastructure\ErrorHandling\ErrorLogMcpErrorHandler;
 use WP\MCP\Infrastructure\Observability\NullMcpObservabilityHandler;
 use WP\MCP\Transport\HttpTransport;
@@ -36,9 +37,8 @@ class DefaultServerFactory {
 	 */
 	public static function create(): void {
 
-		// Auto-discover resources and prompts from abilities
-		$auto_discovered_resources = self::discover_abilities_by_type( 'resource' );
-		$auto_discovered_prompts   = self::discover_abilities_by_type( 'prompt' );
+		// Config filters must receive the discovered lists. Keep their timing and CLI behavior intact.
+		$defer = doing_action( 'rest_api_init' ) && ! has_filter( 'mcp_adapter_default_server_config' );
 
 		// WordPress-specific defaults
 		$wordpress_defaults = array(
@@ -56,8 +56,8 @@ class DefaultServerFactory {
 				'mcp-adapter/get-ability-info',
 				'mcp-adapter/execute-ability',
 			),
-			'resources'              => $auto_discovered_resources,
-			'prompts'                => $auto_discovered_prompts,
+			'resources'              => $defer ? array() : self::discover_abilities_by_type( 'resource' ),
+			'prompts'                => $defer ? array() : self::discover_abilities_by_type( 'prompt' ),
 		);
 
 		/**
@@ -94,6 +94,16 @@ class DefaultServerFactory {
 		}
 		$config = wp_parse_args( $config, $wordpress_defaults );
 
+		// Keep the HTTP transport and its permissions available during route discovery.
+		$loader = null;
+		if ( $defer ) {
+			$loader = static function ( McpComponentRegistry $registry ) use ( $config ): void {
+				$registry->register_tools( $config['tools'] );
+				$registry->register_resources( self::discover_abilities_by_type( 'resource' ) );
+				$registry->register_prompts( self::discover_abilities_by_type( 'prompt' ) );
+			};
+		}
+
 		// Use McpAdapter to create the server with full validation
 		$adapter = McpAdapter::instance();
 		$result  = $adapter->create_server(
@@ -106,9 +116,11 @@ class DefaultServerFactory {
 			$config['mcp_transports'],
 			$config['error_handler'],
 			$config['observability_handler'],
-			$config['tools'],
+			$defer ? array() : $config['tools'],
 			$config['resources'],
-			$config['prompts']
+			$config['prompts'],
+			null,
+			$loader
 		);
 
 		// Log error if server creation failed, but don't halt execution.
@@ -136,7 +148,7 @@ class DefaultServerFactory {
 	 *
 	 * @param string $type The MCP type to filter by ('tool', 'resource', or 'prompt').
 	 *
-	 * @return array Array of ability names matching the specified type.
+	 * @return list<string> Array of ability names matching the specified type.
 	 */
 	private static function discover_abilities_by_type( string $type ): array {
 		$abilities = wp_get_abilities();
