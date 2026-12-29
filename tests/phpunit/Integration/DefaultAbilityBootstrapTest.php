@@ -88,6 +88,99 @@ final class DefaultAbilityBootstrapTest extends TestCase {
 	}
 
 	/**
+	 * Tests that a site with MCP turned off has no server, route, or default ability.
+	 *
+	 * @dataProvider provide_mcp_off_scenarios
+	 *
+	 * @param array<string, mixed> $off_switch How MCP is turned off.
+	 */
+	public function test_mcp_turned_off_creates_no_server( array $off_switch ): void {
+		$result = $this->bootstrap_wordpress(
+			array_merge(
+				array(
+					'context'        => 'rest',
+					'early_registry' => false,
+					'enabled'        => true,
+					'custom_server'  => true,
+					'refire_init'    => true,
+				),
+				$off_switch
+			)
+		);
+
+		$this->assertFalse( $result['init_fired'] );
+		$this->assertSame( array(), $result['mcp_routes'] );
+		foreach ( self::DEFAULT_ABILITIES as $name ) {
+			$this->assertNotContains( $name, $result['abilities'] );
+		}
+		$this->assertSame( array(), $result['notices'] );
+		// The fixture fires `mcp_adapter_init` itself after the bootstrap, and server creation still refuses.
+		$this->assertSame( array(), $result['servers'] );
+	}
+
+	/**
+	 * Provides the ways a site turns MCP off.
+	 *
+	 * @return array<string, array{array<string, mixed>}>
+	 */
+	public static function provide_mcp_off_scenarios(): array {
+		return array(
+			'constant, with a filter that turns MCP back on' => array(
+				array(
+					'mcp_support_constant' => false,
+					'mcp_enabled_filter'   => true,
+				),
+			),
+			'filter' => array( array( 'mcp_enabled_filter' => false ) ),
+		);
+	}
+
+	/**
+	 * Tests that a custom server keeps its callable tool and its ability tool by default.
+	 */
+	public function test_custom_server_exposes_callable_and_ability_tools(): void {
+		$result = $this->bootstrap_wordpress(
+			array(
+				'context'        => 'rest',
+				'early_registry' => false,
+				'enabled'        => true,
+				'custom_server'  => true,
+			)
+		);
+
+		$this->assertSame( array( 'callable-tool', 'test-always-allowed' ), $result['custom_tools'] );
+		$this->assertSame( array( '/custom/v1', '/custom/v1/mcp', '/mcp', '/mcp/mcp-adapter-default-server' ), $result['mcp_routes'] );
+		$this->assertSame( array(), $result['errors'] );
+	}
+
+	/**
+	 * Tests that closing the `mcp` abilities channel removes abilities from MCP and nothing else.
+	 */
+	public function test_closed_abilities_channel_keeps_only_callable_tools(): void {
+		if ( ! function_exists( 'wp_supports_abilities' ) ) {
+			$this->markTestSkipped( 'wp_supports_abilities() needs WordPress 7.3.' );
+		}
+
+		$result = $this->bootstrap_wordpress(
+			array(
+				'context'           => 'rest',
+				'early_registry'    => false,
+				'enabled'           => true,
+				'custom_server'     => true,
+				'abilities_channel' => false,
+			)
+		);
+
+		$this->assertSame( array( 'custom' ), $result['servers'] );
+		$this->assertSame( array( 'callable-tool' ), $result['custom_tools'] );
+		foreach ( self::DEFAULT_ABILITIES as $name ) {
+			$this->assertNotContains( $name, $result['abilities'] );
+		}
+		$this->assertSame( array(), $result['notices'] );
+		$this->assertSame( array(), $result['errors'] );
+	}
+
+	/**
 	 * Runs production bootstrap with fresh singleton and registry state.
 	 *
 	 * @param array<string, mixed> $configuration Bootstrap scenario.

@@ -125,6 +125,7 @@ WordPress received the request but has no MCP Adapter address at that URL.
 - Check the address for typos. It is your **Site Address (URL)** followed by `/wp-json/mcp/mcp-adapter-default-server`.
 - Check that MCP Adapter is active under **Plugins**.
 - If you installed MCP Adapter from its GitHub source code, files it needs are missing. Delete it and install it from WordPress.org under **Plugins > Add New Plugin** instead.
+- MCP can be turned off for the whole site. See [Turning MCP off](#turning-mcp-off).
 - Another plugin can turn the default MCP server off. If everything above is right, look for an MCP or AI setting in your other plugins, or deactivate them one at a time and test again.
 
 ### Connected, but the assistant finds nothing to do
@@ -143,3 +144,21 @@ If a desktop client shows an error such as "npx: command not found", Node.js is 
 - Every Application Password is listed under **Users > Profile**, with when it was last used. Click **Revoke** to cut a client off at once.
 - Create one password per client and device, so you can revoke one without touching the others.
 - Abilities change your live site the same way an action in wp-admin does. Try new abilities on a staging copy first, and keep regular backups.
+
+### Turning MCP off
+
+To stop every AI client at once, add this line to `wp-config.php`, above the line that says "That's all, stop editing!":
+
+```php
+define( 'WP_MCP_SUPPORT', false );
+```
+
+No plugin can turn MCP back on while the line is there. Remove it to turn MCP on again.
+
+Then check that it worked:
+
+- Open the connection address in your browser. A JSON error with "rest_no_route" means MCP is off.
+- If the address still answers, a plugin on your site ships an older copy of MCP Adapter that does not know this line. Update that plugin, or deactivate it.
+- If an AI client on the same computer starts MCP Adapter through WP-CLI, close that client. A connection that is already open stays open until then.
+
+A change proposed for WordPress 7.3 lets you turn the Abilities API off with `define( 'WP_ABILITIES_SUPPORT', false );`. On a site that does this, MCP Adapter does not create its default server, because all of its tools are abilities.

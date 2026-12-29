@@ -35,6 +35,8 @@ The tool below asks **“Allow post creation?”** and only calls the Ability af
 
 The factory accepts a callback that returns the current request's **verified client identifier**, supplied by your authentication integration. Do not derive it from tool arguments or `clientInfo.name`. This keeps the example independent of whether your transport uses OAuth, application passwords, or another scheme.
 
+This tool runs an Ability from its own handler, so the Adapter cannot remove it when a site turns abilities off for MCP. Register it only when `\WP\MCP\Core\McpSupport::supports_abilities()` returns true. See [When abilities are turned off](default-server.md#when-abilities-are-turned-off).
+
 ```php
 use WP\MCP\Domain\Tools\McpInputRequired;
 use WP\MCP\Domain\Tools\McpTool;

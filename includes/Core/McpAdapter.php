@@ -97,20 +97,26 @@ final class McpAdapter {
 
 		$this->check_plugin_loaded();
 
-		$this->maybe_create_default_server();
+		// Servers can only be created during `mcp_adapter_init`, so a site with MCP turned off has none.
+		if ( McpSupport::is_enabled() ) {
+			$this->maybe_create_default_server();
 
-		/**
-		 * Fires after the MCP Adapter has been initialized.
-		 *
-		 * Use this action to register custom MCP servers. The adapter instance
-		 * provides methods to create and configure additional servers beyond
-		 * the default server.
-		 *
-		 * @since 0.1.0
-		 *
-		 * @param \WP\MCP\Core\McpAdapter $adapter The MCP Adapter singleton instance.
-		 */
-		do_action( 'mcp_adapter_init', $this );
+			/**
+			 * Fires after the MCP Adapter has been initialized.
+			 *
+			 * Use this action to register custom MCP servers. The adapter instance
+			 * provides methods to create and configure additional servers beyond
+			 * the default server.
+			 *
+			 * @since 0.1.0
+			 * @since n.e.x.t Does not fire when MCP is turned off for the site.
+			 *
+			 * @param \WP\MCP\Core\McpAdapter $adapter The MCP Adapter singleton instance.
+			 */
+			do_action( 'mcp_adapter_init', $this );
+		}
+
+		// The commands stay registered so they can say that MCP is turned off.
 		$this->register_wp_cli_commands();
 		self::$initialized = true;
 	}
@@ -161,6 +167,11 @@ final class McpAdapter {
 	 * @internal For use by adapter initialization only.
 	 */
 	private function is_default_server_enabled(): bool {
+		// Every tool of the default server is an ability, so it needs MCP on and abilities reachable through MCP.
+		if ( ! McpSupport::is_enabled() || ! McpSupport::supports_abilities() ) {
+			return false;
+		}
+
 		/**
 		 * Filters whether the default MCP server should be created.
 		 *
@@ -219,6 +230,14 @@ final class McpAdapter {
 	 * @return \WP\MCP\Core\McpAdapter|\WP_Error McpAdapter instance on success, WP_Error on failure.
 	 */
 	public function create_server( string $server_id, string $server_route_namespace, string $server_route, string $server_name, string $server_description, string $server_version, array $mcp_transports, ?string $error_handler, ?string $observability_handler = null, array $tools = array(), array $resources = array(), array $prompts = array(), ?callable $transport_permission_callback = null ) {
+		// `mcp_adapter_init` does not fire when MCP is off. Refuse here too, in case other code fires it.
+		if ( ! McpSupport::is_enabled() ) {
+			return new WP_Error(
+				'mcp_disabled',
+				esc_html__( 'MCP is turned off on this site.', 'mcp-adapter' )
+			);
+		}
+
 		// Use NullMcpErrorHandler if no error handler is provided.
 		if ( ! $error_handler ) {
 			$error_handler = NullMcpErrorHandler::class;

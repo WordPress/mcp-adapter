@@ -244,6 +244,15 @@ final class McpResource implements McpComponentInterface {
 	}
 
 	/**
+	 * Whether this resource delegates execution to a WordPress Ability.
+	 *
+	 * @since n.e.x.t
+	 */
+	public function is_ability_backed(): bool {
+		return null !== $this->ability;
+	}
+
+	/**
 	 * Execute the resource read.
 	 *
 	 * @param mixed $arguments Read arguments (may be empty).
