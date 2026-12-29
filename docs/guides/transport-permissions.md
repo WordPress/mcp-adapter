@@ -182,6 +182,34 @@ wp_register_ability('my-plugin/edit-post', [
 
 The omitted fields are required. See [Creating Abilities](creating-abilities.md) for the full registration shape.
 
+## Per-call user grants
+
+Use `mcp_adapter_tool_call_user` when a request that has already passed the transport gate carries a credential for a specific tool call, such as a claim secret. The filter runs after the adapter resolves the tool and validates any continuation parameters, but before the tool's permission check. It works for both ability-backed and direct callable tools and does not change transport or session requirements.
+
+Return a positive integer user ID to run the permission check, pre-call filter, tool, and result filter as that user. The call still has to pass its normal permission checks, and the adapter restores the previous user even if the call fails. Return `null` to leave the current identity unchanged, or `WP_Error` to refuse the call with a client-visible message. A positive ID that doesn't exist is also refused; non-positive integers and other values are ignored.
+
+**The callback is the credential check.** Verify the credential and scope it to the intended server, tool, and target resource in the arguments. Don't accept a user ID from the client or log the secret. Make sure any later argument normalization or pre-call filters preserve the authorized target.
+
+```php
+add_filter( 'mcp_adapter_tool_call_user', static function ( $grant, $args, $tool_name, $tool, $server ) {
+    if ( 'content-server' !== $server->get_server_id() || 'edit_claimed_post' !== $tool_name ) {
+        return $grant;
+    }
+
+    $post_id = $args['post_id'] ?? null;
+    $secret  = $args['claim_secret'] ?? null;
+    if ( ! is_int( $post_id ) || $post_id < 1 || ! is_string( $secret ) || '' === $secret ) {
+        return null;
+    }
+
+    // Plugin-provided helper: verify an unexpired secret for this exact post
+    // and return the owner ID from the stored claim, or null on failure.
+    return my_plugin_verify_post_claim( $post_id, $secret );
+}, 10, 5 );
+```
+
+In this example, a missing or invalid claim falls back to the caller's normal permissions. If the tool must require a claim even for logged-in users, return a `WP_Error` instead. The filter can also accept a sixth argument, the `McpRequestContext`.
+
 ## Best Practices
 
 ### Keep Callbacks Fast

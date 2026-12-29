@@ -113,6 +113,7 @@ class ToolsHandler {
 		$request_params = $request->getParams();
 		$request_id     = $request->getId();
 		$log_context    = $this->request_log_context( $this->mcp, $request_context, $request_id );
+		$previous_user  = null;
 
 		try {
 			$tool_name = $request_params->getName();
@@ -148,7 +149,47 @@ class ToolsHandler {
 				);
 			}
 
-			$permission = $mcp_tool->check_permission( $args );
+			/**
+			 * Filters the WordPress user ID granted for this tool call.
+			 *
+			 * Runs after tool resolution and continuation validation, before the tool's
+			 * permission check. This hook does not replace transport authentication.
+			 * The callback is the credential check: verify the credential and scope the
+			 * grant to this server, tool, and target resource (for example, verify the
+			 * resource identified in $args is the one the credential authorizes).
+			 *
+			 * A positive integer grants the call to an existing user. Normal permission
+			 * checks run as the granted user, so the grant never exceeds that user's
+			 * capabilities. The pre-call filter, execution, and result filter also run
+			 * as that user. The previous user is restored even if the call fails.
+			 *
+			 * Return a WP_Error to refuse the call with its message, or null to leave
+			 * the current user unchanged. Positive IDs that do not identify an existing
+			 * user are refused. Non-positive integers and other return types are ignored.
+			 *
+			 * @since 0.7.5
+			 *
+			 * @param int|\WP_Error|null             $user_id         The granted user ID, refusal, or null for default behavior.
+			 * @param array                          $args            The original tool arguments.
+			 * @param string                         $tool_name       The tool name being called.
+			 * @param \WP\MCP\Domain\Tools\McpTool   $mcp_tool        The resolved MCP tool instance.
+			 * @param \WP\MCP\Core\McpServer         $server          The MCP server instance.
+			 * @param \WP\MCP\Core\McpRequestContext $request_context The exact request context.
+			 */
+			$user_id = apply_filters( 'mcp_adapter_tool_call_user', null, $args, $tool_name, $mcp_tool, $this->mcp, $request_context );
+
+			if ( is_int( $user_id ) && $user_id > 0 ) {
+				if ( ! get_userdata( $user_id ) ) {
+					$user_id = new \WP_Error( 'mcp_adapter_invalid_granted_user', __( 'The granted tool user does not exist.', 'mcp-adapter' ) );
+				} else {
+					$previous_user = get_current_user_id();
+					if ( $user_id !== $previous_user ) {
+						wp_set_current_user( $user_id );
+					}
+				}
+			}
+
+			$permission = is_wp_error( $user_id ) ? $user_id : $mcp_tool->check_permission( $args );
 			if ( true !== $permission ) {
 				$error_message = __( 'Permission denied', 'mcp-adapter' );
 				if ( is_wp_error( $permission ) ) {
@@ -399,6 +440,10 @@ class ToolsHandler {
 			);
 
 			return McpErrorFactory::internal_error( $request_id, 'Failed to execute tool' );
+		} finally {
+			if ( null !== $previous_user && get_current_user_id() !== $previous_user ) {
+				wp_set_current_user( $previous_user );
+			}
 		}
 	}
 

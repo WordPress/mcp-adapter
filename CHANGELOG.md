@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file, per [the Keep a Changelog standard](http://keepachangelog.com/), and will adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- The [`mcp_adapter_tool_call_user` filter](docs/guides/transport-permissions.md#per-call-user-grants) lets integrations verify a credential and grant a single tool call to a WordPress user before the normal tool permission check ([#506](https://github.com/WordPress/mcp-adapter/issues/506)).
+
 ## [0.7.4] - 2026-12-16
 
 ### Fixed
