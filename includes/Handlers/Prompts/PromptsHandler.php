@@ -11,6 +11,7 @@ namespace WP\MCP\Handlers\Prompts;
 
 use WP\MCP\Core\McpRequestContext;
 use WP\MCP\Core\McpServer;
+use WP\MCP\Domain\Utils\AbilityPermissionChecker;
 use WP\MCP\Handlers\HandlerHelperTrait;
 use WP\MCP\Infrastructure\ErrorHandling\McpErrorFactory;
 use WP\McpSchema\Record\GetPromptRequest;
@@ -103,6 +104,11 @@ class PromptsHandler {
 			if ( true !== $permission ) {
 				$message = 'Access denied for prompt: ' . $prompt_name;
 				if ( is_wp_error( $permission ) ) {
+					// The permission check validates ability input first; report rejected arguments as invalid params.
+					if ( AbilityPermissionChecker::is_input_error( $permission ) ) {
+						return McpErrorFactory::invalid_params( $request_id, $permission->get_error_message() );
+					}
+
 					$message = $permission->get_error_message();
 
 					$this->log_without_throwing(
@@ -160,6 +166,10 @@ class PromptsHandler {
 						'error_data'    => $result->get_error_data(),
 					) + $log_context
 				);
+
+				if ( self::is_invalid_params_error( $result ) ) {
+					return McpErrorFactory::invalid_params( $request_id, $result->get_error_message() );
+				}
 
 				return McpErrorFactory::internal_error( $request_id, $result->get_error_message() );
 			}
@@ -273,6 +283,29 @@ class PromptsHandler {
 		}
 
 		return $data;
+	}
+
+	/**
+	 * Whether a prompt error means the client sent arguments the prompt rejects.
+	 *
+	 * Covers the Abilities API input validation error and any error whose
+	 * `status` data is 400 or 422. Such errors map to JSON-RPC `-32602`,
+	 * which the MCP specification uses for invalid prompt arguments.
+	 *
+	 * @since n.e.x.t
+	 *
+	 * @param \WP_Error $error Error from prompt execution.
+	 * @return bool
+	 */
+	private static function is_invalid_params_error( \WP_Error $error ): bool {
+		if ( 'ability_invalid_input' === $error->get_error_code() ) {
+			return true;
+		}
+
+		$data   = $error->get_error_data();
+		$status = is_array( $data ) && isset( $data['status'] ) && is_numeric( $data['status'] ) ? (int) $data['status'] : 0;
+
+		return in_array( $status, array( 400, 422 ), true );
 	}
 
 	/**
