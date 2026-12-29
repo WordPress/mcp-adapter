@@ -31,9 +31,9 @@
 		"wp-env:test": "wp-env --config=.wp-env.test.json"
 	},
 	"devDependencies": {
-		"@wordpress/env": "^12.3.0",
+		"@wordpress/env": "^12.4.1",
 		"@wordpress/scripts": "^37.3.0",
-		"@wordpress/prettier-config": "^5.0.0"
+		"@wordpress/prettier-config": "^5.4.1"
 	},
 	"overrides": {
 		"@babel/runtime@<=7.26.10": ">=7.26.10",
