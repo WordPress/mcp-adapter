@@ -52,7 +52,7 @@ To expose an ability only through MCP without opting into other client channels,
 
 The `type` parameter specifies how the ability should be exposed in the MCP server:
 - **`tool`** (default): Exposed as a callable tool via the default server's discovery
-- **`resource`**: Exposed as a resource (requires `uri` in meta)
+- **`resource`**: Exposed as a resource (requires `uri` in `meta.mcp`)
 - **`prompt`**: Exposed as a prompt (requires `arguments` in meta)
 
 If not specified, abilities default to `type: 'tool'`.
@@ -90,10 +90,10 @@ wp_register_ability('my-plugin/my-ability', [
     'meta' => [
         'public' => true,          // Expose to clients, including MCP
         'annotations' => [...],   // MCP annotations
-        'uri' => '...',          // For resources
         'arguments' => [...],    // For prompts
         'mcp' => [
             'type'   => 'tool',  // 'tool', 'resource', or 'prompt'
+            'uri'    => '...',   // For resources
         ]
     ]
 ]);
@@ -491,14 +491,14 @@ wp_register_ability('my-plugin/user-data', [
     'permission_callback' => function() { return current_user_can('read'); },
     'meta' => [
         'public' => true,
-        'uri' => 'wordpress://users/profile',
         'annotations' => [
             'audience' => ['assistant'],     // For AI use only
             'priority' => 0.9,              // High importance
             'lastModified' => date('c')      // ISO 8601 timestamp
         ],
         'mcp' => [
-            'type' => 'resource'
+            'type' => 'resource',
+            'uri'  => 'wordpress://users/profile'
         ]
     ]
 ]);
@@ -638,7 +638,7 @@ wp_register_ability('my-plugin/count-posts', [
 
 ## Creating Resources
 
-Resources provide access to data or content. They require a `uri` in the meta field and should set `type: 'resource'` in the MCP configuration:
+Resources provide access to data or content. They require a `uri` and should set `type: 'resource'`, both in the MCP configuration (`meta.mcp`):
 
 ```php
 wp_register_ability('my-plugin/site-config', [
@@ -659,14 +659,14 @@ wp_register_ability('my-plugin/site-config', [
     },
     'meta' => [
         'public' => true, // Expose to clients, including MCP
-        'uri' => 'wordpress://site/config',
         'annotations' => [
             'audience' => ['user', 'assistant'], // For both users and AI
             'priority' => 0.8,                  // High priority resource
             'lastModified' => '2024-01-15T10:30:00Z' // Last update timestamp
         ],
         'mcp' => [
-            'type'   => 'resource' // Mark as resource for auto-discovery
+            'type'   => 'resource', // Mark as resource for auto-discovery
+            'uri'    => 'wordpress://site/config'
         ]
     ]
 ]);
