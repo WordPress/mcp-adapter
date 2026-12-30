@@ -151,8 +151,9 @@ final class McpCommand extends \WP_CLI_Command {
 		$adapter = McpAdapter::instance();
 
 		$servers = $adapter->get_servers();
+		$format  = $assoc_args['format'] ?? 'table';
 
-		if ( empty( $servers ) ) {
+		if ( empty( $servers ) && 'table' === $format ) {
 			\WP_CLI::line( 'No MCP servers registered.' );
 
 			return;
@@ -172,7 +173,6 @@ final class McpCommand extends \WP_CLI_Command {
 			);
 		}
 
-		$format = $assoc_args['format'] ?? 'table';
 		format_items(
 			$format,
 			$items,
