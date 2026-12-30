@@ -180,6 +180,15 @@ final class DualRevisionProjectionTest extends TestCase {
 			'type'                 => 'object',
 			'properties'           => array(
 				'payload' => array( 'type' => 'object' ),
+				'options' => array(
+					'type'       => 'object',
+					'properties' => new \stdClass(),
+				),
+				'data'    => new \stdClass(),
+				'tags'    => array(
+					'type'    => 'array',
+					'default' => array(),
+				),
 				'choice'  => array(
 					'type' => array( 'string', 'null' ),
 					'enum' => array( 'one', null ),
@@ -212,7 +221,8 @@ final class DualRevisionProjectionTest extends TestCase {
 			foreach ( McpVersionNegotiator::SUPPORTED_PROTOCOL_VERSIONS as $version ) {
 				$record = $tool->get_protocol_record( $this->schema( $version ) );
 				$this->assertNotNull( $record );
-				$wire = json_decode( wp_json_encode( $record ), true );
+				// Associative decoding would hide the difference between {} and [].
+				$wire = json_decode( wp_json_encode( $record ) );
 				foreach ( array(
 					'inputSchema'  => 'input',
 					'outputSchema' => 'result',
@@ -222,7 +232,7 @@ final class DualRevisionProjectionTest extends TestCase {
 						'properties' => array( $wrapper => $input ),
 						'required'   => array( $wrapper ),
 					);
-					$this->assertSame( $expected, $wire[ $field ] );
+					$this->assertSame( wp_json_encode( $expected ), wp_json_encode( $wire->{$field} ) );
 				}
 			}
 		}
