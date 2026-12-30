@@ -161,7 +161,7 @@ The CLI commands are particularly useful for development:
 wp mcp-adapter serve --user=admin --server=my-dev-server
 
 # List available servers during development
-wp mcp-adapter list --format=json | jq '.[].id'
+wp mcp-adapter list --format=json | jq '.[].ID'
 
 # Test with different user permissions
 wp mcp-adapter serve --user=editor --server=content-server

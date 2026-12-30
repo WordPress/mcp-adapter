@@ -112,33 +112,20 @@ final class McpCommandTest extends TestCase {
 	}
 
 	public function test_list_command_with_no_servers(): void {
-		// Ensure no servers are registered
-		$servers = $this->adapter->get_servers();
-		$this->assertEmpty( $servers );
-
-		// Mock WP_CLI::line to capture output
-		if ( ! class_exists( 'WP_CLI' ) ) {
-			eval(
-				'
-				class WP_CLI {
-					public static $line_called = false;
-					public static $line_message = "";
-
-					public static function line( $message ) {
-						self::$line_called = true;
-						self::$line_message = $message;
-					}
-				}
-			'
-			);
-		}
-
 		$command = new McpCommand();
 		$command->list( array(), array() );
+		$this->assertNull( WpCliStubs::$formatted_output );
 
-		// In a real test environment, we'd verify WP_CLI::line was called
-		// For now, just verify the method completes without error
-		$this->assertTrue( true );
+		$command->list( array(), array( 'format' => 'table' ) );
+		$this->assertNull( WpCliStubs::$formatted_output );
+
+		foreach ( array( 'json', 'csv', 'yaml' ) as $format ) {
+			$command->list( array(), array( 'format' => $format ) );
+			$output = WpCliStubs::$formatted_output;
+			$this->assertNotNull( $output );
+			$this->assertSame( $format, $output['format'] );
+			$this->assertSame( array(), $output['items'] );
+		}
 	}
 
 	public function test_list_command_with_servers(): void {
