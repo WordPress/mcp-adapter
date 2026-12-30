@@ -31,9 +31,7 @@ class SchemaTransformer {
 	 * @return array<string,mixed> Array containing 'schema', 'was_transformed' (bool), and 'wrapper_property' when transformed.
 	 */
 	public static function transform_to_object_schema( ?array $schema, string $wrapper_key = 'input' ): array {
-		// Convert any objects to arrays and strip empty properties.
-		// Abilities may contain objects from JSON decode cycles. Empty properties must be removed
-		// because MCP expects properties to be a JSON object, and PHP serializes empty arrays as [].
+		// Tool registration supplies an empty properties object at the root when omitted.
 		$schema = self::normalize( $schema );
 
 		// Handle null or empty schema - return minimal valid MCP object schema.
@@ -97,7 +95,7 @@ class SchemaTransformer {
 	}
 
 	/**
-	 * Convert objects to arrays and strip empty properties.
+	 * Normalize objects and strip empty root properties.
 	 *
 	 * @param array<string,mixed>|null $schema The schema to normalize.
 	 *
@@ -110,7 +108,7 @@ class SchemaTransformer {
 
 		$schema = self::convert_objects_to_arrays( $schema );
 
-		if ( array_key_exists( 'properties', $schema ) && is_array( $schema['properties'] ) && empty( $schema['properties'] ) ) {
+		if ( isset( $schema['properties'] ) && array() === (array) $schema['properties'] ) {
 			unset( $schema['properties'] );
 		}
 
@@ -118,13 +116,18 @@ class SchemaTransformer {
 	}
 
 	/**
-	 * Recursively convert objects to arrays.
+	 * Recursively convert objects to arrays, preserving explicit empty JSON objects.
 	 *
 	 * @param mixed $value The value to convert.
 	 *
 	 * @return mixed The converted value.
 	 */
 	private static function convert_objects_to_arrays( $value ) {
+		// An empty schema or properties map must serialize as {}, not [].
+		if ( $value instanceof \stdClass && array() === (array) $value ) {
+			return new \stdClass();
+		}
+
 		if ( is_object( $value ) ) {
 			$value = (array) $value;
 		}
