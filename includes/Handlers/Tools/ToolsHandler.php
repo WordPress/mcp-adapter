@@ -255,9 +255,7 @@ class ToolsHandler {
 			}
 
 			// A declared object can have domain fields named type, results or resource.
-			if ( $result instanceof \stdClass && $mcp_tool->get_protocol_record( $request_context->schema() )->has( 'outputSchema' ) ) {
-				return $this->create_structured_result( $result );
-			}
+			$is_schema_object = $result instanceof \stdClass && $mcp_tool->get_protocol_record( $request_context->schema() )->has( 'outputSchema' );
 
 			// Expose top-level content markers before handling binary image data.
 			if ( $result instanceof \JsonSerializable ) {
@@ -265,7 +263,8 @@ class ToolsHandler {
 			}
 			$structured_content = $result;
 			if ( is_object( $result ) ) {
-				$result = get_object_vars( $result );
+				// Keep the full object for serialization and expose only legacy markers to dispatch.
+				$result = $is_schema_object ? array() : get_object_vars( $result );
 			} elseif ( ! is_array( $result ) ) {
 				$result             = array( 'result' => $result );
 				$structured_content = $result;
@@ -375,7 +374,24 @@ class ToolsHandler {
 				);
 			}
 
-			return $this->create_structured_result( $structured_content );
+			// The generic fallback treats every key, including `type`, as tool
+			// data: the result is JSON-encoded into the text block and returned verbatim as
+			// `structuredContent`. Reading `_meta` off it would give one key two meanings,
+			// with nothing to tell metadata from a domain field.
+
+			// Standard result - JSON-encode for text content, include as structuredContent.
+			// Throw before WordPress's repair retry can change invalid serializer output.
+			$json_text = wp_json_encode( $structured_content, JSON_THROW_ON_ERROR );
+			if ( false === $json_text ) {
+				throw new \RuntimeException( 'Tool result cannot be JSON encoded.' );
+			}
+
+			// Reuse the encoded value so nested serializers run once and JSON objects remain objects.
+			return array(
+				'content'           => array( ContentBlockHelper::text( $json_text ) ),
+				'isError'           => false,
+				'structuredContent' => json_decode( $json_text, false, 512, JSON_THROW_ON_ERROR ),
+			);
 		} catch ( \Throwable $exception ) {
 			$this->log_without_throwing(
 				$this->mcp->get_error_handler(),
@@ -388,28 +404,6 @@ class ToolsHandler {
 
 			return McpErrorFactory::internal_error( $request_id, 'Failed to execute tool' );
 		}
-	}
-
-	/**
-	 * Encode the same tool data in the text block and structuredContent.
-	 * A domain field named `_meta` belongs to the data, not the content block.
-	 *
-	 * @param mixed $structured_content Tool result.
-	 * @return array<string, mixed>
-	 */
-	private function create_structured_result( $structured_content ): array {
-		// Throw before WordPress's repair retry can change invalid serializer output.
-		$json_text = wp_json_encode( $structured_content, JSON_THROW_ON_ERROR );
-		if ( false === $json_text ) {
-			throw new \RuntimeException( 'Tool result cannot be JSON encoded.' );
-		}
-
-		// Reuse the encoded value so nested serializers run once and JSON objects remain objects.
-		return array(
-			'content'           => array( ContentBlockHelper::text( $json_text ) ),
-			'isError'           => false,
-			'structuredContent' => json_decode( $json_text, false, 512, JSON_THROW_ON_ERROR ),
-		);
 	}
 
 	/**
