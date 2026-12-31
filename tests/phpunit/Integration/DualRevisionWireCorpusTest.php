@@ -699,19 +699,40 @@ final class DualRevisionWireCorpusTest extends TestCase {
 
 		$config['outputSchema'] = array(
 			'type'                 => 'object',
-			'properties'           => array( 'count' => array( 'type' => 'integer' ) ),
+			'properties'           => array(
+				'count'   => array( 'type' => 'integer' ),
+				'type'    => array( 'type' => 'string' ),
+				'results' => array( 'type' => 'string' ),
+				'uri'     => array( 'type' => 'string' ),
+				'text'    => array( 'type' => 'string' ),
+			),
 			'additionalProperties' => false,
+		);
+		$objects                = array(
+			(object) array( 'count' => 7 ),
+			new \stdClass(),
+			(object) array(
+				'type'    => 'image',
+				'results' => 'abc',
+			),
+			(object) array(
+				'type' => 'resource',
+				'uri'  => 'fixture://item',
+				'text' => 'abc',
+			),
 		);
 		$server                 = $this->makeServer( array( McpTool::fromArray( $config ) ) );
 		$this->http             = new HttpRequestHandler( $server->create_transport_context() );
 
 		foreach ( McpVersionNegotiator::SUPPORTED_PROTOCOL_VERSIONS as $version ) {
 			$session_id = Schemas::V2025_11_25 === $version ? $this->initialize_http_session() : null;
-			foreach ( array( (object) array( 'count' => 7 ), new \stdClass() ) as $output ) {
+			foreach ( $objects as $output ) {
 				$expected = wp_json_encode( $output );
 				$response = $this->http_request_for( $version, 'tools/call', 42, array( 'name' => 'object-tool' ), $session_id );
 				$this->assertSame( 200, $response['status'] );
 				$result = (array) json_decode( $response['json'], false, 512, JSON_THROW_ON_ERROR )->result;
+				$this->assertFalse( $result['isError'] );
+				$this->assertSame( 'text', $result['content'][0]->type );
 				$this->assertSame( $expected, $result['content'][0]->text );
 				$this->assertSame( $expected, wp_json_encode( $result['structuredContent'] ) );
 			}
