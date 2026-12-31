@@ -90,6 +90,37 @@ class AbilityPermissionInputTest extends TestCase {
 		$this->assertSame( array( $default ), $seen );
 	}
 
+	/** An empty list supplied inside the input wrapper is a value, even with a default. */
+	public function test_wrapped_empty_list_is_distinct_from_missing_input(): void {
+		$seen    = array();
+		$default = array( 'blue' );
+		$ability = $this->make_ability(
+			array(
+				'type'    => 'array',
+				'items'   => array( 'type' => 'string' ),
+				'default' => $default,
+			),
+			static function ( $input ) use ( &$seen ): bool {
+				$seen[] = $input;
+				return true;
+			}
+		);
+		$tool    = McpTool::fromAbility( $ability );
+		$this->assertInstanceOf( McpTool::class, $tool );
+
+		$this->assertTrue( $tool->check_permission( array() ) );
+		$this->assertSame( array( $default ), $seen );
+
+		$seen = array();
+		$args = array( 'input' => array() );
+		$this->assertTrue( $tool->check_permission( $args ) );
+		$this->assertSame( array( array() ), $seen );
+
+		$seen = array();
+		$this->assertSame( array( 'result' => 'executed' ), $tool->execute( $args ) );
+		$this->assertSame( array( array() ), $seen );
+	}
+
 	/**
 	 * Numeric strings should reach a strict callback as schema-typed integers.
 	 *
