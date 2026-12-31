@@ -288,7 +288,7 @@ final class McpTool implements McpComponentInterface {
 
 		if ( null !== $this->ability ) {
 			$ability = $this->ability;
-			$args    = AbilityArgumentNormalizer::normalize( $ability, $args );
+			$args    = $this->normalize_ability_input( $ability, $args );
 			$result  = self::guard( 'mcp_execution_failed', static fn() => $ability->execute( $args ) );
 		} elseif ( null !== $this->handler ) {
 			$handler = $this->handler;
@@ -343,6 +343,25 @@ final class McpTool implements McpComponentInterface {
 	}
 
 	/**
+	 * Preserve an explicit empty list or object when removing the input wrapper.
+	 *
+	 * @param \WP_Ability $ability Tool ability.
+	 * @param mixed       $args    Unwrapped arguments.
+	 * @return mixed
+	 */
+	private function normalize_ability_input( \WP_Ability $ability, $args ) {
+		// A missing field produces null. An explicit [] or {} reaches us as an empty PHP array.
+		if ( array() === $args && true === ( $this->adapter_meta['input_schema_transformed'] ?? false ) ) {
+			$types = (array) ( $ability->get_input_schema()['type'] ?? array() );
+			if ( in_array( 'array', $types, true ) || in_array( 'object', $types, true ) ) {
+				return $args;
+			}
+		}
+
+		return AbilityArgumentNormalizer::normalize( $ability, $args );
+	}
+
+	/**
 	 * Wrap tool results when the output schema was transformed (flattened → object wrapper).
 	 *
 	 * @param mixed $result Raw result.
@@ -376,7 +395,10 @@ final class McpTool implements McpComponentInterface {
 		if ( null !== $this->ability ) {
 			$ability = $this->ability;
 
-			return self::guard( 'mcp_permission_check_failed', static fn() => AbilityPermissionChecker::check( $ability, $args ) );
+			return self::guard(
+				'mcp_permission_check_failed',
+				fn() => AbilityPermissionChecker::check_normalized( $ability, $this->normalize_ability_input( $ability, $args ) )
+			);
 		}
 
 		// Callable-backed tools use their required permission callback.

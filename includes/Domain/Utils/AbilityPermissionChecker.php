@@ -26,8 +26,18 @@ final class AbilityPermissionChecker {
 	 * @return bool|\WP_Error
 	 */
 	public static function check( \WP_Ability $ability, $arguments ) {
-		$input = AbilityArgumentNormalizer::normalize( $ability, $arguments );
+		return self::check_normalized( $ability, AbilityArgumentNormalizer::normalize( $ability, $arguments ) );
+	}
 
+	/**
+	 * Prepare already normalized adapter input through the WordPress Abilities API.
+	 *
+	 * @internal
+	 * @param \WP_Ability $ability Ability to check.
+	 * @param mixed       $input   Input after adapter normalization.
+	 * @return bool|\WP_Error
+	 */
+	public static function check_normalized( \WP_Ability $ability, $input ) {
 		// @phpstan-ignore function.alreadyNarrowedType (@todo remove when minimum version is WP7.2)
 		if ( method_exists( $ability, 'prepare_input' ) ) {
 			$input = $ability->prepare_input( $input );

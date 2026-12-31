@@ -91,6 +91,144 @@ class AbilityPermissionInputTest extends TestCase {
 	}
 
 	/**
+	 * Input types that accept lists.
+	 *
+	 * @return array<string,array{string|string[]}>
+	 */
+	public static function list_input_types(): array {
+		return array(
+			'array'         => array( 'array' ),
+			'array or null' => array( array( 'array', 'null' ) ),
+			'null or array' => array( array( 'null', 'array' ) ),
+		);
+	}
+
+	/**
+	 * An empty list supplied inside the input wrapper is a value, even with a default.
+	 *
+	 * @dataProvider list_input_types
+	 * @param string|string[] $type Input schema type.
+	 */
+	public function test_wrapped_empty_list_is_distinct_from_missing_input( $type ): void {
+		$this->assert_wrapped_empty_value_is_preserved(
+			array(
+				'type'    => $type,
+				'items'   => array( 'type' => 'string' ),
+				'default' => array( 'blue' ),
+			)
+		);
+	}
+
+	/**
+	 * A nullable object is wrapped even though a plain object is not.
+	 *
+	 * @dataProvider nullable_object_types
+	 * @param string[] $type Input schema type.
+	 */
+	public function test_wrapped_empty_object_is_distinct_from_missing_input( array $type ): void {
+		$this->assert_wrapped_empty_value_is_preserved(
+			array(
+				'type'       => $type,
+				'properties' => array( 'id' => array( 'type' => 'integer' ) ),
+				'default'    => array( 'id' => 1 ),
+			)
+		);
+	}
+
+	/**
+	 * Both orders of a nullable object type.
+	 *
+	 * @return array<string,array{string[]}>
+	 */
+	public static function nullable_object_types(): array {
+		return array(
+			'object or null' => array( array( 'object', 'null' ) ),
+			'null or object' => array( array( 'null', 'object' ) ),
+		);
+	}
+
+	/**
+	 * The handler passes both empty objects and empty lists as PHP arrays.
+	 *
+	 * @param array $schema Wrapped input schema with a default.
+	 */
+	private function assert_wrapped_empty_value_is_preserved( array $schema ): void {
+		$seen    = array();
+		$default = $schema['default'];
+		$ability = $this->make_ability(
+			$schema,
+			static function ( $input ) use ( &$seen ): bool {
+				$seen[] = $input;
+				return true;
+			}
+		);
+		$tool    = McpTool::fromAbility( $ability );
+		$this->assertInstanceOf( McpTool::class, $tool );
+
+		$this->assertTrue( $tool->check_permission( array() ) );
+		$this->assertSame( array( 'result' => 'executed' ), $tool->execute( array() ) );
+		$this->assertSame( array( $default, $default ), $seen );
+
+		$seen = array();
+		$args = array( 'input' => array() );
+		$this->assertTrue( $tool->check_permission( $args ) );
+		$this->assertSame( array( array() ), $seen );
+
+		$seen = array();
+		$this->assertSame( array( 'result' => 'executed' ), $tool->execute( $args ) );
+		$this->assertSame( array( array() ), $seen );
+	}
+
+	/** A default must not hide a list that fails the schema's minimum length. */
+	public function test_wrapped_empty_list_is_validated_before_permission_and_execution(): void {
+		$this->assert_invalid_wrapped_input_is_rejected(
+			array(
+				'type'     => array( 'array', 'null' ),
+				'items'    => array( 'type' => 'string' ),
+				'minItems' => 1,
+				'default'  => array( 'blue' ),
+			)
+		);
+	}
+
+	/** A default must not supply a required property missing from an explicit object. */
+	public function test_wrapped_empty_object_is_validated_before_permission_and_execution(): void {
+		$this->assert_invalid_wrapped_input_is_rejected(
+			array(
+				'type'       => array( 'object', 'null' ),
+				'properties' => array( 'id' => array( 'type' => 'integer' ) ),
+				'required'   => array( 'id' ),
+				'default'    => array( 'id' => 1 ),
+			)
+		);
+	}
+
+	/**
+	 * Both entry points must reject an invalid empty value before checking permissions.
+	 *
+	 * @param array $schema Wrapped input schema that rejects the empty value.
+	 */
+	private function assert_invalid_wrapped_input_is_rejected( array $schema ): void {
+		$calls   = 0;
+		$ability = $this->make_ability(
+			$schema,
+			static function () use ( &$calls ): bool {
+				++$calls;
+				return true;
+			}
+		);
+		$tool    = McpTool::fromAbility( $ability );
+		$this->assertInstanceOf( McpTool::class, $tool );
+
+		$args = array( 'input' => array() );
+		foreach ( array( $tool->check_permission( $args ), $tool->execute( $args ) ) as $result ) {
+			$this->assertInstanceOf( WP_Error::class, $result );
+			$this->assertSame( 'ability_invalid_input', $result->get_error_code() );
+		}
+		$this->assertSame( 0, $calls );
+	}
+
+	/**
 	 * Numeric strings should reach a strict callback as schema-typed integers.
 	 *
 	 * @dataProvider permission_paths
