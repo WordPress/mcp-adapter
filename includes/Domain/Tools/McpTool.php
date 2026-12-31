@@ -306,6 +306,11 @@ final class McpTool implements McpComponentInterface {
 
 		$result = $this->wrap_output_if_needed( $result );
 
+		// Keep object fields at the level declared by outputSchema, including an empty object.
+		if ( $result instanceof \stdClass && isset( $this->protocol_data()['outputSchema'] ) ) {
+			return $result;
+		}
+
 		if ( ! is_array( $result ) ) {
 			$result = array( 'result' => $result );
 		}

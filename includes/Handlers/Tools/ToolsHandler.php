@@ -254,13 +254,17 @@ class ToolsHandler {
 				return $this->create_error_result( $result->get_error_message() );
 			}
 
+			// A declared object can have domain fields named type, results or resource.
+			$is_schema_object = $result instanceof \stdClass && $mcp_tool->get_protocol_record( $request_context->schema() )->has( 'outputSchema' );
+
 			// Expose top-level content markers before handling binary image data.
 			if ( $result instanceof \JsonSerializable ) {
 				$result = $result->jsonSerialize();
 			}
 			$structured_content = $result;
 			if ( is_object( $result ) ) {
-				$result = get_object_vars( $result );
+				// Keep the full object for serialization and expose only legacy markers to dispatch.
+				$result = $is_schema_object ? array() : get_object_vars( $result );
 			} elseif ( ! is_array( $result ) ) {
 				$result             = array( 'result' => $result );
 				$structured_content = $result;
@@ -370,7 +374,7 @@ class ToolsHandler {
 				);
 			}
 
-			// The generic fallback carries no `type` marker, so every key it holds is tool
+			// The generic fallback treats every key, including `type`, as tool
 			// data: the result is JSON-encoded into the text block and returned verbatim as
 			// `structuredContent`. Reading `_meta` off it would give one key two meanings,
 			// with nothing to tell metadata from a domain field.
