@@ -110,14 +110,53 @@ class AbilityPermissionInputTest extends TestCase {
 	 * @param string|string[] $type Input schema type.
 	 */
 	public function test_wrapped_empty_list_is_distinct_from_missing_input( $type ): void {
-		$seen    = array();
-		$default = array( 'blue' );
-		$ability = $this->make_ability(
+		$this->assert_wrapped_empty_value_is_preserved(
 			array(
 				'type'    => $type,
 				'items'   => array( 'type' => 'string' ),
-				'default' => $default,
-			),
+				'default' => array( 'blue' ),
+			)
+		);
+	}
+
+	/**
+	 * A nullable object is wrapped even though a plain object is not.
+	 *
+	 * @dataProvider nullable_object_types
+	 * @param string[] $type Input schema type.
+	 */
+	public function test_wrapped_empty_object_is_distinct_from_missing_input( array $type ): void {
+		$this->assert_wrapped_empty_value_is_preserved(
+			array(
+				'type'       => $type,
+				'properties' => array( 'id' => array( 'type' => 'integer' ) ),
+				'default'    => array( 'id' => 1 ),
+			)
+		);
+	}
+
+	/**
+	 * Both orders of a nullable object type.
+	 *
+	 * @return array<string,array{string[]}>
+	 */
+	public static function nullable_object_types(): array {
+		return array(
+			'object or null' => array( array( 'object', 'null' ) ),
+			'null or object' => array( array( 'null', 'object' ) ),
+		);
+	}
+
+	/**
+	 * The handler passes both empty objects and empty lists as PHP arrays.
+	 *
+	 * @param array $schema Wrapped input schema with a default.
+	 */
+	private function assert_wrapped_empty_value_is_preserved( array $schema ): void {
+		$seen    = array();
+		$default = $schema['default'];
+		$ability = $this->make_ability(
+			$schema,
 			static function ( $input ) use ( &$seen ): bool {
 				$seen[] = $input;
 				return true;
@@ -142,14 +181,37 @@ class AbilityPermissionInputTest extends TestCase {
 
 	/** A default must not hide a list that fails the schema's minimum length. */
 	public function test_wrapped_empty_list_is_validated_before_permission_and_execution(): void {
-		$calls   = 0;
-		$ability = $this->make_ability(
+		$this->assert_invalid_wrapped_input_is_rejected(
 			array(
 				'type'     => array( 'array', 'null' ),
 				'items'    => array( 'type' => 'string' ),
 				'minItems' => 1,
 				'default'  => array( 'blue' ),
-			),
+			)
+		);
+	}
+
+	/** A default must not supply a required property missing from an explicit object. */
+	public function test_wrapped_empty_object_is_validated_before_permission_and_execution(): void {
+		$this->assert_invalid_wrapped_input_is_rejected(
+			array(
+				'type'       => array( 'object', 'null' ),
+				'properties' => array( 'id' => array( 'type' => 'integer' ) ),
+				'required'   => array( 'id' ),
+				'default'    => array( 'id' => 1 ),
+			)
+		);
+	}
+
+	/**
+	 * Both entry points must reject an invalid empty value before checking permissions.
+	 *
+	 * @param array $schema Wrapped input schema that rejects the empty value.
+	 */
+	private function assert_invalid_wrapped_input_is_rejected( array $schema ): void {
+		$calls   = 0;
+		$ability = $this->make_ability(
+			$schema,
 			static function () use ( &$calls ): bool {
 				++$calls;
 				return true;
