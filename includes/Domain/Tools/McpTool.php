@@ -351,8 +351,11 @@ final class McpTool implements McpComponentInterface {
 	 */
 	private function normalize_ability_input( \WP_Ability $ability, $args ) {
 		// A missing wrapper produces null. Here [] is the supplied list, even with a default.
-		if ( array() === $args && true === ( $this->adapter_meta['input_schema_transformed'] ?? false )
-			&& 'array' === ( $ability->get_input_schema()['type'] ?? null ) ) {
+		if (
+			array() === $args
+			&& true === ( $this->adapter_meta['input_schema_transformed'] ?? false )
+			&& in_array( 'array', (array) ( $ability->get_input_schema()['type'] ?? array() ), true )
+		) {
 			return $args;
 		}
 

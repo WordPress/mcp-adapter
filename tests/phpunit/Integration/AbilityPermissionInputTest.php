@@ -90,13 +90,31 @@ class AbilityPermissionInputTest extends TestCase {
 		$this->assertSame( array( $default ), $seen );
 	}
 
-	/** An empty list supplied inside the input wrapper is a value, even with a default. */
-	public function test_wrapped_empty_list_is_distinct_from_missing_input(): void {
+	/**
+	 * Input types that accept lists.
+	 *
+	 * @return array<string,array{string|string[]}>
+	 */
+	public static function list_input_types(): array {
+		return array(
+			'array'         => array( 'array' ),
+			'array or null' => array( array( 'array', 'null' ) ),
+			'null or array' => array( array( 'null', 'array' ) ),
+		);
+	}
+
+	/**
+	 * An empty list supplied inside the input wrapper is a value, even with a default.
+	 *
+	 * @dataProvider list_input_types
+	 * @param string|string[] $type Input schema type.
+	 */
+	public function test_wrapped_empty_list_is_distinct_from_missing_input( $type ): void {
 		$seen    = array();
 		$default = array( 'blue' );
 		$ability = $this->make_ability(
 			array(
-				'type'    => 'array',
+				'type'    => $type,
 				'items'   => array( 'type' => 'string' ),
 				'default' => $default,
 			),
@@ -109,7 +127,8 @@ class AbilityPermissionInputTest extends TestCase {
 		$this->assertInstanceOf( McpTool::class, $tool );
 
 		$this->assertTrue( $tool->check_permission( array() ) );
-		$this->assertSame( array( $default ), $seen );
+		$this->assertSame( array( 'result' => 'executed' ), $tool->execute( array() ) );
+		$this->assertSame( array( $default, $default ), $seen );
 
 		$seen = array();
 		$args = array( 'input' => array() );
@@ -119,6 +138,32 @@ class AbilityPermissionInputTest extends TestCase {
 		$seen = array();
 		$this->assertSame( array( 'result' => 'executed' ), $tool->execute( $args ) );
 		$this->assertSame( array( array() ), $seen );
+	}
+
+	/** A default must not hide a list that fails the schema's minimum length. */
+	public function test_wrapped_empty_list_is_validated_before_permission_and_execution(): void {
+		$calls   = 0;
+		$ability = $this->make_ability(
+			array(
+				'type'     => array( 'array', 'null' ),
+				'items'    => array( 'type' => 'string' ),
+				'minItems' => 1,
+				'default'  => array( 'blue' ),
+			),
+			static function () use ( &$calls ): bool {
+				++$calls;
+				return true;
+			}
+		);
+		$tool    = McpTool::fromAbility( $ability );
+		$this->assertInstanceOf( McpTool::class, $tool );
+
+		$args = array( 'input' => array() );
+		foreach ( array( $tool->check_permission( $args ), $tool->execute( $args ) ) as $result ) {
+			$this->assertInstanceOf( WP_Error::class, $result );
+			$this->assertSame( 'ability_invalid_input', $result->get_error_code() );
+		}
+		$this->assertSame( 0, $calls );
 	}
 
 	/**
