@@ -413,6 +413,8 @@ All core abilities require:
 2. **Capability Check**: User must have required capability (default: `read`)
 3. **MCP Exposure Check**: Target ability must have effective MCP public exposure
 
+On sites with open registration or a store, subscribers and WooCommerce customers typically have `read`. Review which accounts should be able to connect. For servers without a custom transport permission callback, use `mcp_adapter_default_transport_permission_user_capability` to require a narrower capability. The filter applies across those servers unless scoped to the request. Individual ability checks still apply. The default capability check rejects requests without logging routine denials. Errors returned or thrown by a custom permission callback are still logged through the configured error handler.
+
 ### Capability Filters
 
 You can customize required capabilities using WordPress filters:

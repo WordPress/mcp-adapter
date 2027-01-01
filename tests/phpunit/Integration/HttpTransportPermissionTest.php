@@ -65,8 +65,8 @@ final class HttpTransportPermissionTest extends TestCase {
 		$this->assertSame( array( 'HttpTransport::check_permission' ), DummyErrorHandler::$logs[0]['context'] );
 	}
 
-	/** The default permission requires an authenticated user and logs denial. */
-	public function test_default_permission_requires_authenticated_user_and_logs_denial(): void {
+	/** The default permission denies anonymous requests without logging expected refusals. */
+	public function test_default_permission_denies_anonymous_requests_without_logging(): void {
 		$transport = $this->make_transport();
 		$request   = new WP_REST_Request( 'POST', '/mcp' );
 
@@ -75,8 +75,22 @@ final class HttpTransportPermissionTest extends TestCase {
 
 		wp_set_current_user( 0 );
 		$this->assertFalse( $transport->check_permission( $request ) );
-		$this->assertCount( 1, DummyErrorHandler::$logs );
-		$this->assertStringContainsString( 'does not have capability "read"', DummyErrorHandler::$logs[0]['message'] );
+		$this->assertFalse( $transport->check_permission( $request ) );
+		$this->assertSame( array(), DummyErrorHandler::$logs );
+	}
+
+	/** A signed-in user without the filtered capability is denied quietly. */
+	public function test_filtered_capability_denial_does_not_log(): void {
+		$transport = $this->make_transport();
+		$filter    = static fn(): string => 'manage_options';
+		add_filter( 'mcp_adapter_default_transport_permission_user_capability', $filter );
+		try {
+			wp_set_current_user( self::factory()->user->create( array( 'role' => 'subscriber' ) ) );
+			$this->assertFalse( $transport->check_permission( new WP_REST_Request( 'POST', '/mcp' ) ) );
+			$this->assertSame( array(), DummyErrorHandler::$logs );
+		} finally {
+			remove_filter( 'mcp_adapter_default_transport_permission_user_capability', $filter );
+		}
 	}
 
 	/** The capability filter is honored and invalid values fall back to read. */
