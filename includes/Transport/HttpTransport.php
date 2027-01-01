@@ -126,17 +126,7 @@ class HttpTransport implements McpRestTransportInterface {
 			$user_capability = 'read';
 		}
 
-		$user_has_capability = current_user_can( $user_capability ); // phpcs:ignore WordPress.WP.Capabilities.Undetermined -- Capability is filtered and defaults to 'read'
-
-		if ( ! $user_has_capability ) {
-			$user_id = get_current_user_id();
-			$this->request_handler->get_transport_context()->error_handler->log(
-				sprintf( 'Permission denied for MCP API access. User ID %d does not have capability "%s"', $user_id, $user_capability ),
-				array( 'HttpTransport::check_permission' )
-			);
-		}
-
-		return $user_has_capability;
+		return current_user_can( $user_capability ); // phpcs:ignore WordPress.WP.Capabilities.Undetermined -- Capability is filtered and defaults to 'read'
 	}
 
 	/**
